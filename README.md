@@ -32,7 +32,7 @@ The main users are merchants, payroll and invoicing tools, and exchanges or on-r
 - **Transfer events carry the id (CAP-67).** A transfer to `W[vault, n]` emits `topics: ["transfer", from, vault, asset]` with data `{ amount, to_muxed_id: n }`. A contract can't read the id on-chain, so attribution happens off-chain from events. Waypoint is built around that.
 - **Outflows accept `MuxedAddress`.** The vault's `refund` and `payout` take a `MuxedAddress`, so a refund can go back to an exchange's `W…` deposit address and arrive with its id. The contract test `operator_refund_to_w_address_within_cap` and the testnet tx below show this.
 
-## Run it
+## How to run
 
 Requirements: Node.js 22.13+ (Waypoint uses `node:sqlite`), Rust with the `wasm32v1-none` target, and [Stellar CLI](https://developers.stellar.org/docs/tools/cli) 30.0.1+.
 
@@ -73,6 +73,24 @@ cargo clippy --all-targets -- -D warnings
 ```
 
 Step by step without the demo script: `npm install`, `npm run deploy`, then `npm start`.
+
+### Environment variables
+
+`scripts/deploy.sh` writes `backend/.env` for you (git-ignored). [`backend/.env.example`](backend/.env.example) shows the format; it contains no real keys.
+
+| Variable | Meaning |
+|---|---|
+| `NETWORK`, `RPC_URL`, `NETWORK_PASSPHRASE` | Stellar network to use (testnet by default) |
+| `VAULT_ID` | the deployed vault contract |
+| `ASSETS` | `CODE:SAC_CONTRACT:DECIMALS`, comma-separated, e.g. `XLM:C…:7,DUSD:C…:7` |
+| `START_LEDGER` | ledger the indexer starts from (the deploy ledger) |
+| `ADMIN`, `OPERATOR`, `TREASURY` | public keys of the vault's roles, shown in the dashboard |
+| `OPERATOR_SECRET` | testnet operator key the server signs refunds and sweeps with |
+| `DEMO_PAYER_SECRET` | testnet key behind *Pay with demo payer*; leave empty to turn it off |
+| `WEBHOOK_SECRET` | HMAC key for webhook signatures |
+| `WEBHOOK_URL` | optional; defaults to the built-in demo inbox |
+| `DASHBOARD_TOKEN` | optional; when set, refunds, sweeps and demo payments need `Authorization: Bearer <token>` |
+| `HOST`, `PORT` | bind address and port (default `127.0.0.1:8787`) |
 
 ## On-chain proof (Stellar testnet)
 
@@ -131,7 +149,7 @@ const ok = Math.abs(Date.now() / 1000 - t) < 300 && v1?.length === 64 &&
   timingSafeEqual(Buffer.from(v1, "hex"), createHmac("sha256", secret).update(`${t}.${rawBody}`).digest());
 ```
 
-Configuration lives in `backend/.env`; see [`backend/.env.example`](backend/.env.example).
+Configuration: see [Environment variables](#environment-variables).
 
 ## Security notes
 
@@ -143,6 +161,7 @@ Configuration lives in `backend/.env`; see [`backend/.env.example`](backend/.env
 
 ## Limits and what's not done yet
 
+- **Mocked for the demo.** `DUSD` is a test token that the deploy script issues itself, standing in for a real stablecoin such as USDC. *Pay with demo payer* signs on the server with a funded testnet key so the flow can be tried without a wallet. Everything else (the contract, transfers, events, refunds, sweeps) is real testnet activity.
 - **Wallet support for `W…` is new.** *Pay with wallet* builds the SAC `transfer` call itself, so the wallet only has to sign. The wallet picker opens, but a full signed payment with a real browser wallet has not been tested yet. The demo payer and CLI paths are tested end to end.
 - **One server, one SQLite file.** No horizontal scaling and no multi-merchant accounts. The dashboard token is a single shared secret.
 - **Cap days are UTC days** (ledger timestamp / 86400), not a rolling 24 hours.

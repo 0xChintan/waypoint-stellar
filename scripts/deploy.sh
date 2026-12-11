@@ -8,6 +8,7 @@
 # Safe to re-run: identities are reused; a fresh vault is deployed each run.
 # Testnet only. Never point this at mainnet keys.
 set -euo pipefail
+[ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"  # rustup installs here; not every shell loads it
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 NETWORK="${NETWORK:-testnet}"

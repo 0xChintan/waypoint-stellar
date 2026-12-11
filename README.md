@@ -2,7 +2,7 @@
 
 **One Soroban contract gives every invoice and every customer its own Stellar deposit address. Nobody needs a memo.**
 
-Waypoint uses the muxed contract addresses (`W…`) added in Protocol 30 (CAP-84). One vault contract can hand out up to 2^64 deposit addresses, one per invoice or customer. Any wallet that can send a token can pay one of these addresses. The funds land in the vault, the token's transfer event carries the deposit id, and Waypoint matches the payment to its invoice within a few seconds. Money only leaves the vault under contract rules: sweeps go to a fixed treasury, and refunds and payouts are capped per day.
+Waypoint uses the muxed contract addresses (`W…`) added in Protocol 30 (CAP-84). One vault contract can hand out up to 2^64 deposit addresses, one per invoice or customer. Paying one is an ordinary token transfer to that address. The funds land in the vault, the token's transfer event carries the deposit id, and Waypoint matches the payment to its invoice within a few seconds. Money only leaves the vault under contract rules: sweeps go to a fixed treasury, and the operator's refunds and payouts are capped per day.
 
 ```
 payer ──transfer(to = W[vault, 1042])──▶ vault contract (C…)          merchant
@@ -113,7 +113,7 @@ scripts/           deploy.sh (testnet), demo.sh (one-command demo)
 | `set_admin` (old and new admin both sign), `set_operator`, `set_treasury`, `upgrade` | admin | |
 | `balance(token)`, `cap_status(token)`, `admin()`, `operator()`, `treasury()`, `paused()` | anyone | views |
 
-The operator key sits on the server, so the contract limits it: it can only sweep to the treasury, its refunds and payouts share a daily cap per token, and pausing stops it. With no cap set, the operator can't refund or pay out at all. Losing the operator key costs at most one day's cap. Admin outflows are not capped and do not use up the operator's allowance. A property test runs 20 random sequences of 120 operations each and checks that the operator never exceeds its cap.
+The operator key sits on the server, so the contract limits it: it can only sweep to the treasury, its refunds and payouts share a daily cap per token, and pausing stops it. With no cap set, the operator can't refund or pay out at all. A stolen operator key can move at most the cap per token per UTC day (two caps if used just before and after midnight UTC) until the admin pauses the vault or replaces the operator. Admin outflows are not capped and do not use up the operator's allowance. A property test runs 20 random sequences of 120 operations each and checks that the operator never exceeds its cap.
 
 The roles are written by hand because OpenZeppelin Stellar 0.8 still targets soroban-sdk 28.
 
@@ -150,5 +150,5 @@ Configuration lives in `backend/.env`; see [`backend/.env.example`](backend/.env
 
 ## Timeline
 
-Work started on **11 December 2026**, three days before the Stellar Hacks: Full Orbit submission window opened (14 December). The git history is unedited: every commit keeps its real timestamp, so you can see what was built before and during the window.
+Work started on **11 December 2026**, before the Stellar Hacks: Full Orbit submission window opened on 14 December. The rules score only work done during the window: everything up to the git tag `pre-window` was written before it, and the commits after that tag are the in-window work. The git history is unedited, so every commit keeps its real timestamp.
 

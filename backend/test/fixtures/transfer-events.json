@@ -1,0 +1,56 @@
+{
+  "source": "Raw getEvents results captured from Stellar testnet on 2026-12-11 (see txHash in each).",
+  "events": {
+    "dusd_to_w_muxed_5001": {
+      "id": "0026607399708164096-0000000000",
+      "type": "contract",
+      "ledger": 6195018,
+      "ledgerClosedAt": "2026-12-11T14:19:01Z",
+      "transactionIndex": 8,
+      "operationIndex": 0,
+      "contractId": "CDPAWH7QL3ZWF42KL5ZLCGCYRJY5MOW3Z2PSSZIUKIUYWE2BXMFJQOMS",
+      "txHash": "72d9b3fc02a6733d6ee765896fc15bf702f0c4fbeefb32fe769ceaef8de65663",
+      "topic": [
+        "AAAADwAAAAh0cmFuc2Zlcg==",
+        "AAAAEgAAAAAAAAAAIQQJjp/Nf5f5oJBJuB9r3U/4SY3UYO/YvBfiRkkw6VQ=",
+        "AAAAEgAAAAG5UtWs2VaXYUJ87thsD+UVQ3BbHTbt7A6s+eHLZMqaVw==",
+        "AAAADgAAAD1EVVNEOkdEVEZGTzdVN1pWNE5VQTNRUkdWS0s3NVEzQUdQTVdJQUdPUUlYWDczUDdTMkRJTFNFUFpZUEQ1AAAA"
+      ],
+      "value": "AAAAEQAAAAEAAAACAAAADwAAAAZhbW91bnQAAAAAAAoAAAAAAAAAAAAAAAAO5rKAAAAADwAAAAt0b19tdXhlZF9pZAAAAAAFAAAAAAAAE4k="
+    },
+    "xlm_to_w_muxed_1042": {
+      "id": "0026605746145771520-0000000000",
+      "type": "contract",
+      "ledger": 6194633,
+      "ledgerClosedAt": "2026-12-11T13:46:56Z",
+      "transactionIndex": 12,
+      "operationIndex": 0,
+      "contractId": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+      "txHash": "77a0d3212979603b05ee12f2f901cfb70d253ba7c7da1ff0a2e50bd36cd2144a",
+      "topic": [
+        "AAAADwAAAAh0cmFuc2Zlcg==",
+        "AAAAEgAAAAAAAAAA6hij4RrfCLNQKV71BLym7HYlvOLckpAIsK5vBGSMa6c=",
+        "AAAAEgAAAAFqjZerUPc9ExvD0ipw72UsJ2Jb+JSwFtXvBUvQEoiyjA==",
+        "AAAADgAAAAZuYXRpdmUAAA=="
+      ],
+      "value": "AAAAEQAAAAEAAAACAAAADwAAAAZhbW91bnQAAAAAAAoAAAAAAAAAAAAAAAAAmJaAAAAADwAAAAt0b19tdXhlZF9pZAAAAAAFAAAAAAAABBI="
+    },
+    "xlm_to_plain_c": {
+      "id": "0026605767620644864-0000000000",
+      "type": "contract",
+      "ledger": 6194638,
+      "ledgerClosedAt": "2026-12-11T13:47:21Z",
+      "transactionIndex": 21,
+      "operationIndex": 0,
+      "contractId": "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
+      "txHash": "4c0dd2cfe2887d2318423433eefb5ed4a41db0f5f22546bb4717b0ccc07b279a",
+      "topic": [
+        "AAAADwAAAAh0cmFuc2Zlcg==",
+        "AAAAEgAAAAAAAAAA6hij4RrfCLNQKV71BLym7HYlvOLckpAIsK5vBGSMa6c=",
+        "AAAAEgAAAAFqjZerUPc9ExvD0ipw72UsJ2Jb+JSwFtXvBUvQEoiyjA==",
+        "AAAADgAAAAZuYXRpdmUAAA=="
+      ],
+      "value": "AAAACgAAAAAAAAAAAAAAAABMS0A="
+    }
+  }
+}

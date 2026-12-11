@@ -411,9 +411,14 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
   // ---------------------------------------------------------------- frontend
 
   if (existsSync(cfg.frontendDist)) {
-    await app.register(fastifyStatic, { root: cfg.frontendDist, prefix: "/", wildcard: false });
+    // wildcard: files are looked up per request, so a rebuilt frontend is served without a restart.
+    await app.register(fastifyStatic, { root: cfg.frontendDist, prefix: "/", wildcard: true });
     app.setNotFoundHandler((req, reply) => {
-      if (req.method === "GET" && !req.url.startsWith("/api/")) return reply.sendFile("index.html");
+      const pathname = req.url.split("?")[0];
+      // Client-side routes (/pay/INV-1000) get the app; missing files (/assets/x.js) get a real 404.
+      if (req.method === "GET" && !pathname.startsWith("/api/") && !/\.[a-z0-9]+$/i.test(pathname)) {
+        return reply.sendFile("index.html");
+      }
       return reply.status(404).send({ error: "Not found" });
     });
   }

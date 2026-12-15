@@ -230,4 +230,3 @@ Work started on **11 December 2026**, before the Stellar Hacks: Full Orbit submi
 
 In-window work so far: the platform factory and fleet upgrades, vault v2 (`settle`), the fleet panel in the dashboard, `scripts/fleet.sh`, automatic refunds, and the testnet deployment and transactions listed above.
 
-# waypoint-stellar

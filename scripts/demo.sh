@@ -99,6 +99,8 @@ echo
 echo "  Dashboard : $BASE"
 [ -n "$PENDING" ] && echo "  Checkout  : $BASE/pay/$PENDING   (pay it with the demo payer or a testnet wallet)"
 echo "  Vault     : https://stellar.expert/explorer/testnet/contract/$VAULT_ID"
+FACTORY_ID="$(curl -s "$BASE/api/config" | json 'j.factoryId ?? ""')"
+[ -n "$FACTORY_ID" ] && echo "  Factory   : https://stellar.expert/explorer/testnet/contract/$FACTORY_ID   (scripts/fleet.sh status)"
 echo
 echo "Ctrl+C to stop."
 wait "$SERVER"

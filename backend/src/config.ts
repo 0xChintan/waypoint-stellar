@@ -13,6 +13,8 @@ export interface Config {
   rpcUrl: string;
   networkPassphrase: string;
   vaultId: string;
+  /** Platform factory the vault was created by (fleet mode), if any. */
+  factoryId?: string;
   assets: Asset[];
   startLedger: number;
   roles: { admin: string; operator: string; treasury: string };
@@ -64,6 +66,7 @@ export function loadConfig(): Config {
     rpcUrl: process.env.RPC_URL ?? "https://soroban-testnet.stellar.org",
     networkPassphrase: process.env.NETWORK_PASSPHRASE ?? "Test SDF Network ; September 2015",
     vaultId,
+    factoryId: process.env.FACTORY_ID || undefined,
     assets: parseAssets(required("ASSETS")),
     startLedger: Number(required("START_LEDGER")),
     roles: { admin: required("ADMIN"), operator: required("OPERATOR"), treasury: required("TREASURY") },

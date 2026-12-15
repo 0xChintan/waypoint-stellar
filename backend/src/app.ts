@@ -204,6 +204,7 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     networkPassphrase: cfg.networkPassphrase,
     rpcUrl: cfg.rpcUrl,
     vaultId: cfg.vaultId,
+    factoryId: cfg.factoryId ?? null,
     explorer: cfg.explorer,
     assets: cfg.assets,
     roles: cfg.roles,
@@ -256,10 +257,50 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
         };
       }),
     ]);
-    const data = { vaultId: cfg.vaultId, paused, roles: cfg.roles, assets };
+    const data = { vaultId: cfg.vaultId, paused, roles: cfg.roles, assets, code: await codeStatus(c) };
     vaultCache = { at: Date.now(), data };
     return data;
   });
+
+  /** The vault's version and code source, and the fleet's pending upgrade. Cached for 15 s. */
+  let codeCache: { at: number; data: unknown } | undefined;
+  async function codeStatus(c: Chain) {
+    if (codeCache && Date.now() - codeCache.at < 15_000) return codeCache.data;
+    const src = cfg.roles.operator;
+    const hexOf = (b: Uint8Array) => Buffer.from(b).toString("hex");
+    try {
+      const [version, code, fleet] = await Promise.all([
+        c.read<number>(cfg.vaultId, "version", [], src).catch(() => null),
+        c.code(cfg.vaultId),
+        cfg.factoryId
+          ? Promise.all([
+              c.read<Uint8Array>(cfg.factoryId, "vault_wasm", [], src),
+              c.read<bigint>(cfg.factoryId, "upgrade_delay", [], src),
+              c.read<{ wasm_hash: Uint8Array; eta: bigint } | null>(cfg.factoryId, "pending_upgrade", [], src),
+            ])
+          : null,
+      ]);
+      const data = {
+        version,
+        mode: code.mode,
+        wasmHash: code.wasmHash,
+        fleet: fleet && {
+          factory: cfg.factoryId,
+          wasmHash: hexOf(fleet[0]),
+          delaySeconds: Number(fleet[1]),
+          pending: fleet[2] && {
+            wasmHash: hexOf(fleet[2].wasm_hash),
+            eta: new Date(Number(fleet[2].eta) * 1000).toISOString(),
+          },
+        },
+      };
+      codeCache = { at: Date.now(), data };
+      return data;
+    } catch (err) {
+      app.log.warn({ err }, "reading vault code info failed");
+      return null;
+    }
+  }
 
   // ---------------------------------------------------------------- create
 

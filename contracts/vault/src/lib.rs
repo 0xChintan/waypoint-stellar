@@ -35,7 +35,7 @@ use soroban_sdk::{
 
 /// Version of this vault code. Bumped with every release, so a fleet upgrade
 /// is visible on-chain as a change in `version()`.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 
 /// Length of the operator cap window, in seconds.
 pub const DAY_SECONDS: u64 = 86_400;
@@ -59,6 +59,8 @@ pub enum Error {
     CapExceeded = 4,
     /// Caps must be zero or greater.
     InvalidCap = 5,
+    /// `settle` is off until the admin sets a float for the token.
+    SettleDisabled = 6,
 }
 
 #[contracttype]
@@ -72,6 +74,8 @@ enum DataKey {
     Cap(Address),
     /// (day index, amount sent by the operator that day) for a token.
     Spent(Address),
+    /// Balance of a token kept in the vault by `settle` (v2). Missing means settle is off.
+    Float(Address),
 }
 
 /// The operator's remaining room for a token today.
@@ -119,6 +123,24 @@ pub struct Payout {
     pub to_muxed_id: Option<u64>,
     pub amount: i128,
     pub by: Address,
+}
+
+/// Excess above the float moved to the treasury by `settle` (v2).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Settled {
+    #[topic]
+    pub token: Address,
+    pub to: Address,
+    pub amount: i128,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FloatSet {
+    #[topic]
+    pub token: Address,
+    pub float: i128,
 }
 
 #[contractevent]
@@ -202,6 +224,11 @@ impl Vault {
         is_paused(&env)
     }
 
+    /// Balance of `token` that `settle` keeps in the vault, if settling is on.
+    pub fn float(env: Env, token: Address) -> Option<i128> {
+        env.storage().instance().get(&DataKey::Float(token))
+    }
+
     /// Version of the code this vault is running.
     pub fn version(_env: Env) -> u32 {
         VERSION
@@ -275,6 +302,28 @@ impl Vault {
         Ok(())
     }
 
+    /// Turn on `settle` for `token`: keep `float` in the vault for refunds and
+    /// let anyone move the rest to the treasury.
+    pub fn set_float(env: Env, token: Address, float: i128) -> Result<(), Error> {
+        Self::admin(env.clone()).require_auth();
+        if float < 0 {
+            return Err(Error::InvalidCap);
+        }
+        env.storage()
+            .instance()
+            .set(&DataKey::Float(token.clone()), &float);
+        FloatSet { token, float }.publish(&env);
+        bump(&env);
+        Ok(())
+    }
+
+    /// Turn `settle` off for `token` again.
+    pub fn clear_float(env: Env, token: Address) {
+        Self::admin(env.clone()).require_auth();
+        env.storage().instance().remove(&DataKey::Float(token));
+        bump(&env);
+    }
+
     /// Freeze the operator. The admin can still sweep, refund and pay out.
     pub fn pause(env: Env) {
         Self::admin(env.clone()).require_auth();
@@ -334,6 +383,28 @@ impl Vault {
         .publish(&env);
         bump(&env);
         Ok(())
+    }
+
+    /// Move everything above the float to the treasury. Anyone can call it
+    /// (a cron job, a keeper): the destination is fixed, so no key is needed
+    /// and pausing doesn't block it. Returns the amount moved.
+    pub fn settle(env: Env, token: Address) -> Result<i128, Error> {
+        let float = Self::float(env.clone(), token.clone()).ok_or(Error::SettleDisabled)?;
+        let client = token::TokenClient::new(&env, &token);
+        let excess = client.balance(&env.current_contract_address()) - float;
+        if excess <= 0 {
+            return Ok(0);
+        }
+        let treasury = Self::treasury(env.clone());
+        client.transfer(&env.current_contract_address(), &treasury, &excess);
+        Settled {
+            token,
+            to: treasury,
+            amount: excess,
+        }
+        .publish(&env);
+        bump(&env);
+        Ok(excess)
     }
 
     /// Send `amount` of `token` back to a payer. `reference` is the invoice

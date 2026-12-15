@@ -7,6 +7,7 @@ import {
   type Invoice,
   type Outflow,
   type Payment,
+  type VaultCode,
   type VaultStatus,
   type WebhookEntry,
 } from "./api";
@@ -223,9 +224,66 @@ function VaultCard({
               <Addr value={config.roles.treasury} href={`${config.explorer}/account/${config.roles.treasury}`} />
             </div>
           </div>
+          {vault.code && <VaultCodePanel config={config} code={vault.code} />}
         </>
       )}
     </Card>
+  );
+}
+
+const duration = (seconds: number) =>
+  seconds >= 86_400 ? `${Math.round(seconds / 86_400)} d` : seconds >= 3_600 ? `${Math.round(seconds / 3_600)} h` : `${Math.round(seconds / 60)} min`;
+
+/** Which code the vault runs, and any fleet upgrade waiting on the timelock. */
+function VaultCodePanel({ config, code }: { config: AppConfig; code: VaultCode }) {
+  useTick(10_000);
+  const fleet = code.fleet;
+  const pending = fleet?.pending;
+  const msLeft = pending ? new Date(pending.eta).getTime() - Date.now() : 0;
+  const pinCommand =
+    code.wasmHash &&
+    `stellar contract invoke --id ${config.vaultId} --source <your admin key> --network ${config.network} -- pin --wasm_hash ${code.wasmHash}`;
+  return (
+    <div className="vault-code">
+      <div>
+        <span className="muted small">Code</span>
+        <div>
+          {code.version !== null && <strong>v{code.version}</strong>}{" "}
+          {code.mode === "fleet" ? "follows the platform fleet" : code.mode === "pinned" ? "pinned to its own Wasm" : "built-in"}
+          {code.wasmHash && (
+            <>
+              {" · "}
+              <code title={code.wasmHash}>{short(code.wasmHash, 8, 4)}</code>
+            </>
+          )}
+        </div>
+      </div>
+      {fleet && (
+        <div>
+          <span className="muted small">Fleet upgrades</span>
+          <div>
+            {duration(fleet.delaySeconds)} timelock · factory{" "}
+            <Addr value={fleet.factory} href={`${config.explorer}/contract/${fleet.factory}`} head={4} tail={4} />
+          </div>
+        </div>
+      )}
+      {pending && (
+        <div className="notice upgrade-notice">
+          <strong>Fleet upgrade proposed</strong>: <code>{short(fleet.wasmHash, 8, 4)}</code> → <code>{short(pending.wasmHash, 8, 4)}</code>.{" "}
+          {code.mode === "fleet"
+            ? msLeft > 0
+              ? `It can apply to this vault in ${duration(msLeft / 1000)} (${new Date(pending.eta).toLocaleTimeString()}).`
+              : "The timelock has passed: it applies as soon as anyone calls apply_upgrade."
+            : "This vault is pinned, so it won't change."}
+          {code.mode === "fleet" && pinCommand && (
+            <>
+              {" "}To keep the current code, the vault admin pins it first:
+              <pre>{pinCommand}</pre>
+            </>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 

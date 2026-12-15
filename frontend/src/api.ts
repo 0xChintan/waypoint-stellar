@@ -69,11 +69,25 @@ export interface VaultAsset {
   spentToday: string;
 }
 
+/** Which code the vault runs (see contracts/factory: fleet upgrades). */
+export interface VaultCode {
+  version: number | null;
+  mode: "fleet" | "pinned" | "builtin";
+  wasmHash: string | null;
+  fleet: {
+    factory: string;
+    wasmHash: string;
+    delaySeconds: number;
+    pending: { wasmHash: string; eta: string } | null;
+  } | null;
+}
+
 export interface VaultStatus {
   vaultId: string;
   paused: boolean;
   roles: AppConfig["roles"];
   assets: VaultAsset[];
+  code: VaultCode | null;
 }
 
 export interface Outflow {

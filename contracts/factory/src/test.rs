@@ -7,6 +7,9 @@ use soroban_sdk::{Address, Env, Event, IntoVal, MuxedAddress};
 use waypoint_vault::{Vault, VaultClient};
 
 const DELAY: u64 = 3_600;
+/// Version of the vault code in this repo, and of the stand-in next release.
+const CURRENT: u32 = waypoint_vault::VERSION;
+const NEXT: u32 = waypoint_vault::VERSION + 1;
 const UNIT: i128 = 10_000_000;
 
 /// Stand-in for the next vault release: only answers `version()`, which is
@@ -22,7 +25,7 @@ mod next {
         pub fn __constructor(_env: Env, _admin: Address, _operator: Address, _treasury: Address) {}
 
         pub fn version(_env: Env) -> u32 {
-            2
+            super::NEXT
         }
     }
 }
@@ -101,7 +104,7 @@ fn created_vault_works_and_follows_the_fleet_code() {
     assert_eq!(vault.admin(), admin);
     assert_eq!(vault.operator(), operator);
     assert_eq!(vault.treasury(), treasury);
-    assert_eq!(vault.version(), 1);
+    assert_eq!(vault.version(), CURRENT);
     assert_eq!(c.factory.vault_count(), 1);
     assert_eq!(c.factory.vault_wasm(), c.v1);
 
@@ -151,7 +154,7 @@ fn one_upgrade_moves_every_vault_after_the_timelock() {
     let env = Env::default();
     let c = setup(&env);
     let vaults: std::vec::Vec<Address> = (0..3).map(|n| merchant_vault(&env, &c, n).0).collect();
-    assert!(vaults.iter().all(|v| version(&env, v) == 1));
+    assert!(vaults.iter().all(|v| version(&env, v) == CURRENT));
 
     let eta = c.factory.propose_upgrade(&c.v2);
     assert_eq!(eta, 1_800_000_000 + DELAY);
@@ -168,7 +171,7 @@ fn one_upgrade_moves_every_vault_after_the_timelock() {
         c.factory.try_apply_upgrade(),
         Err(Ok(Error::UpgradeNotReady))
     );
-    assert!(vaults.iter().all(|v| version(&env, v) == 1));
+    assert!(vaults.iter().all(|v| version(&env, v) == CURRENT));
 
     past_timelock(&env);
     c.factory.apply_upgrade();
@@ -181,7 +184,7 @@ fn one_upgrade_moves_every_vault_after_the_timelock() {
         .to_xdr(&env, &c.factory_id)]
     );
     assert!(
-        vaults.iter().all(|v| version(&env, v) == 2),
+        vaults.iter().all(|v| version(&env, v) == NEXT),
         "all vaults upgraded together"
     );
     assert_eq!(c.factory.vault_wasm(), c.v2);
@@ -189,7 +192,7 @@ fn one_upgrade_moves_every_vault_after_the_timelock() {
 
     // Vaults created after the upgrade get the new code too.
     let (later, _) = merchant_vault(&env, &c, 9);
-    assert_eq!(version(&env, &later), 2);
+    assert_eq!(version(&env, &later), NEXT);
 }
 
 #[test]
@@ -229,15 +232,19 @@ fn pinned_vault_opts_out_and_can_rejoin() {
 
     past_timelock(&env);
     c.factory.apply_upgrade();
-    assert_eq!(version(&env, &stays), 2);
-    assert_eq!(version(&env, &opts_out), 1, "pinned vault keeps its code");
+    assert_eq!(version(&env, &stays), NEXT);
+    assert_eq!(
+        version(&env, &opts_out),
+        CURRENT,
+        "pinned vault keeps its code"
+    );
     // Its data is untouched.
     assert_eq!(VaultClient::new(&env, &opts_out).admin(), admin);
 
     // Later the merchant rejoins the fleet.
     VaultClient::new(&env, &opts_out)
         .follow_fleet(&c.factory_id, &String::from_str(&env, VAULT_TAG));
-    assert_eq!(version(&env, &opts_out), 2);
+    assert_eq!(version(&env, &opts_out), NEXT);
 }
 
 #[test]
@@ -266,7 +273,7 @@ fn proposal_can_be_cancelled_or_replaced() {
         c.factory.try_apply_upgrade(),
         Err(Ok(Error::NoPendingUpgrade))
     );
-    assert_eq!(version(&env, &vault), 1);
+    assert_eq!(version(&env, &vault), CURRENT);
 
     // A new proposal restarts the clock.
     let first = c.factory.propose_upgrade(&c.v2);

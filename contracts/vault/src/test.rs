@@ -364,3 +364,63 @@ fn property_operator_never_exceeds_daily_cap() {
         }
     }
 }
+
+// ------------------------------------------------------------ settle (v2)
+
+#[test]
+fn settle_is_off_until_a_float_is_set() {
+    let env = Env::default();
+    let c = setup(&env);
+    assert_eq!(c.vault.float(&c.token_id), None);
+    assert_eq!(
+        c.vault.try_settle(&c.token_id),
+        Err(Ok(Error::SettleDisabled))
+    );
+    assert_eq!(c.token.balance(&c.vault_id), 1_000 * UNIT);
+}
+
+#[test]
+fn anyone_settles_the_excess_to_the_treasury() {
+    let env = Env::default();
+    let c = setup(&env);
+    c.vault.set_float(&c.token_id, &(300 * UNIT));
+    assert_eq!(env.auths()[0].0, c.admin, "only the admin sets the float");
+
+    let moved = c.vault.settle(&c.token_id);
+    assert!(env.auths().is_empty(), "settle needs no signature");
+    assert_eq!(moved, 700 * UNIT);
+    assert_eq!(
+        env.events().all().filter_by_contract(&c.vault_id),
+        [Settled {
+            token: c.token_id.clone(),
+            to: c.treasury.clone(),
+            amount: 700 * UNIT
+        }
+        .to_xdr(&env, &c.vault_id)]
+    );
+    assert_eq!(c.token.balance(&c.vault_id), 300 * UNIT);
+    assert_eq!(c.token.balance(&c.treasury), 700 * UNIT);
+
+    // At or below the float: nothing moves.
+    assert_eq!(c.vault.settle(&c.token_id), 0);
+    assert_eq!(c.token.balance(&c.vault_id), 300 * UNIT);
+}
+
+#[test]
+fn settle_works_while_paused_and_can_be_turned_off() {
+    let env = Env::default();
+    let c = setup(&env);
+    c.vault.set_float(&c.token_id, &0);
+    c.vault.pause();
+    assert_eq!(c.vault.settle(&c.token_id), 1_000 * UNIT);
+
+    c.vault.clear_float(&c.token_id);
+    assert_eq!(
+        c.vault.try_settle(&c.token_id),
+        Err(Ok(Error::SettleDisabled))
+    );
+    assert_eq!(
+        c.vault.try_set_float(&c.token_id, &-1),
+        Err(Ok(Error::InvalidCap))
+    );
+}

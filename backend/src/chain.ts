@@ -18,6 +18,7 @@ const VAULT_ERRORS: Record<string, string> = {
   "3": "InvalidAmount: amount must be greater than zero",
   "4": "CapExceeded: this would go over the operator's daily cap",
   "5": "InvalidCap: cap must be zero or greater",
+  "6": "SettleDisabled: set a float for this token first",
 };
 
 export class ChainError extends Error {}
@@ -35,6 +36,16 @@ export function explainError(err: unknown): string {
 export const scAddress = (address: string): xdr.ScVal => new Address(address).toScVal();
 export const scI128 = (n: bigint): xdr.ScVal => nativeToScVal(n, { type: "i128" });
 export const scU64 = (n: bigint): xdr.ScVal => nativeToScVal(n, { type: "u64" });
+
+/** Which code a contract runs: its own Wasm, or a CAP-85 reference to a fleet's Wasm. */
+export interface CodeInfo {
+  mode: "fleet" | "pinned" | "builtin";
+  wasmHash: string | null;
+  owner?: string;
+  tag?: string;
+}
+
+const hex = (bytes: Uint8Array) => Buffer.from(bytes).toString("hex");
 
 export class Chain {
   readonly server: rpc.Server;
@@ -84,6 +95,22 @@ export class Chain {
       throw new ChainError(`Transaction ${sent.hash} ${done.status}`);
     }
     return sent.hash;
+  }
+
+  /** Read a contract's executable from the ledger and resolve fleet references. */
+  async code(contractId: string): Promise<CodeInfo> {
+    const exe = (await this.server.getContractInstance(contractId)).executable;
+    if (exe.type === "contractExecutableExternalRef") {
+      const ref = exe.externalRef;
+      return {
+        mode: "fleet",
+        wasmHash: hex(await this.server.getExternalRefWasmHash(ref)),
+        owner: Address.fromScAddress(ref.executableOwner).toString(),
+        tag: Buffer.from(ref.tag.bytes).toString("utf8"),
+      };
+    }
+    if (exe.type === "contractExecutableWasm") return { mode: "pinned", wasmHash: hex(exe.wasmHash.toBytes()) };
+    return { mode: "builtin", wasmHash: null };
   }
 
   async latestLedger(): Promise<number> {

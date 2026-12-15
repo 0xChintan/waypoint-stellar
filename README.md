@@ -14,6 +14,23 @@ payer ──transfer(to = W[vault, 1042])──▶ vault contract (C…)        
                                    Waypoint indexer ──▶ INV-1042 = paid ─┘
 ```
 
+## Built during the submission window
+
+Work on Waypoint started on 11 December, three days before the window opened (see [Timeline](#timeline)). This is the in-window work, the part that is up for judging. Each item has tests, and the on-chain parts have testnet transactions in [On-chain proof](#on-chain-proof-stellar-testnet).
+
+| Built in the window (from 15 December) | Where |
+|---|---|
+| **Platform mode**: a factory contract creates one vault per merchant (Protocol 28, CAP-85) | `contracts/factory` |
+| **Timelocked fleet upgrades**: one transaction upgrades every merchant's vault after a public delay, and a merchant can `pin` to opt out | `contracts/factory`, `scripts/fleet.sh` |
+| **Vault v2**: `settle` keeps a float in the vault and moves the rest to the treasury; anyone can call it | `contracts/vault` |
+| **Automatic refunds**: unmatched payments and overpaid excess go back to the sender after a grace period, within the vault's daily cap | `backend/src/resolver.ts`, `refunds.ts` |
+| **Merchant SDK**: a dependency-free TypeScript client for merchant servers (invoices, refunds, webhook verification, offline `W…` addresses) | [`sdk/`](sdk) |
+| **Example shop**: a coffee shop that sells through Waypoint with the SDK, in one file; `npm run shop` | [`examples/shop/`](examples/shop) |
+| **Dashboard**: code version and fleet status, upgrade countdown, refund countdowns | `frontend/src/Dashboard.tsx` |
+| **Fresh testnet deployment** through the factory, with the fleet upgrade, automatic refunds and shop orders run on it | [On-chain proof](#on-chain-proof-stellar-testnet) |
+
+Built before the window (11 December, git tag `pre-window`): the first vault contract, the indexer and matching, the dashboard, the hosted checkout, and the one-command demo.
+
 ## Why
 
 Shared deposit accounts on Stellar tell customers apart by memo. Customers forget the memo or type it wrong, and the money then sits in a support queue until someone traces it by hand. Today's alternatives each cost something:
@@ -60,6 +77,8 @@ Things to try in the dashboard:
 - **Vault**: balances, cap usage, **Sweep** to the treasury, and the vault's code: its version, whether it follows the fleet, the timelock, and any proposed upgrade with the command to opt out.
 - **Activity**: money out, plus every webhook with its signature check.
 
+**Example merchant.** With a deployment in place, `npm run shop` starts Waypoint with its webhooks pointed at a small coffee shop ([`examples/shop`](examples/shop)) on <http://127.0.0.1:4000>. Buy something, pay the order's `W…` address (the hosted checkout's demo payer works), and the shop marks the order paid from the signed webhook. The shop is built on the [merchant SDK](sdk), which a real shop would use the same way.
+
 Paying a deposit address from the CLI:
 
 ```bash
@@ -82,7 +101,7 @@ A fresh `npm run demo` already deploys the latest vault code, so `propose` only 
 Tests:
 
 ```bash
-npm test             # cargo test (27 contract tests) + vitest (36 backend tests)
+npm test             # cargo test (27 contract tests) + vitest (41 backend, 17 SDK tests)
 npm run typecheck
 cargo clippy --all-targets -- -D warnings
 ```
@@ -127,6 +146,7 @@ Step by step without the demo script: `npm install`, `npm run deploy`, then `npm
 | After the timelock, anyone applies it (here the demo payer did): two vaults move to v2 in one transaction, the pinned one stays on v1 | [`81d2e5bf…8aa0`](https://stellar.expert/explorer/testnet/tx/81d2e5bf6fd31cd120eaaf6ac5ab07d25ae9e3339fd482d833b7ed7b4f1e8aa0) |
 | Automatic refund policy, on the upgraded v2 vault: a payment with no deposit id ([`6b713ed8…3ee3`](https://stellar.expert/explorer/testnet/tx/6b713ed8be4de46e8a1aa2459885598975b4b2e719641c8109717f0508e53ee3)) went back to the sender after the grace period with nobody acting | [`4c81d94b…dddb`](https://stellar.expert/explorer/testnet/tx/4c81d94b5a9b05a197f4b39b58f0c0edcfaa7759512ff593f335ad5c12bffddb) |
 | Automatic refund of an overpayment: 15 DUSD paid for a 10 DUSD invoice ([`62f4af65…04e0`](https://stellar.expert/explorer/testnet/tx/62f4af65a5c7902627e8afe0533c7730f6a306e5fa6ab547cfac450c8f2804e0)), the 5 DUSD excess sent back | [`f698c44a…c09b`](https://stellar.expert/explorer/testnet/tx/f698c44a97c03a241e528f5df85236ee077ece77a937ee2cacf540372d43c09b) |
+| Example shop order #1 (12.5 DUSD) paid to its invoice's `W…` address; the shop marked it paid from the signed webhook | [`bcef6962…699b`](https://stellar.expert/explorer/testnet/tx/bcef69620c02c044e59042bf64232fdd401ed133393e6a9c9616d1c068ae699b) |
 
 ### Before the window (11 December)
 
@@ -152,7 +172,9 @@ contracts/vault/   Soroban contract (Rust, soroban-sdk 30): custody, roles, caps
 contracts/factory/ Soroban contract: one vault per merchant, timelocked fleet upgrades (CAP-85)
 backend/           Node + TypeScript: indexer, invoice/customer store (SQLite), REST + SSE API, webhooks
 frontend/          React + Vite: merchant dashboard and hosted checkout page
-scripts/           deploy.sh (testnet), demo.sh (one-command demo), fleet.sh (platform tools)
+sdk/               @waypoint/sdk: TypeScript client for merchant servers, no dependencies
+examples/shop/     an example merchant built on the SDK
+scripts/           deploy.sh (testnet), demo.sh (one-command demo), fleet.sh (platform tools), shop.sh
 ```
 
 ### Vault contract
@@ -219,7 +241,8 @@ Configuration: see [Environment variables](#environment-variables).
 
 - **Mocked for the demo.** `DUSD` is a test token that the deploy script issues itself, standing in for a real stablecoin such as USDC. *Pay with demo payer* signs on the server with a funded testnet key so the flow can be tried without a wallet. Everything else (the contract, transfers, events, refunds, sweeps) is real testnet activity.
 - **Wallet support for `W…` is new.** *Pay with wallet* builds the SAC `transfer` call itself, so the wallet only has to sign. The wallet picker opens, but a full signed payment with a real browser wallet has not been tested yet. The demo payer and CLI paths are tested end to end.
-- **One server per merchant.** The factory supports any number of merchant vaults, but this backend and dashboard serve one vault; there is no multi-merchant platform dashboard yet. One SQLite file, no horizontal scaling. The dashboard token is a single shared secret.
+- **One server per merchant.** The factory supports any number of merchant vaults, but this backend and dashboard serve one vault; there is no multi-merchant platform dashboard yet. One SQLite file, no horizontal scaling: run one server per vault, since two would both send the same automatic refunds. Webhooks go to a single `WEBHOOK_URL`. The dashboard token is a single shared secret.
+- **The SDK is not on npm yet.** It is an npm workspace in this repo (`sdk/`); publishing it is a packaging step.
 - **Refunds go to the sending address.** If a customer pays from an exchange's shared hot wallet, a refund (manual or automatic) goes to that wallet with no memo, and the exchange may not credit it back to the customer. Set `AUTO_REFUND_AFTER=off` if many customers pay from exchanges.
 - **Cap days are UTC days** (ledger timestamp / 86400), not a rolling 24 hours.
 - **Not built yet:** cross-chain USDC (CCTP) into the vault, yield on idle balances (Blend), Merkle-proof reconciliation exports, and mainnet configuration.
@@ -228,5 +251,5 @@ Configuration: see [Environment variables](#environment-variables).
 
 Work started on **11 December 2026**, before the Stellar Hacks: Full Orbit submission window opened on 14 December. The rules score only work done during the window: everything up to the git tag `pre-window` was written before it, and the commits after that tag are the in-window work. Commit dates and contents are unedited, so every commit keeps its real timestamp.
 
-In-window work so far: the platform factory and fleet upgrades, vault v2 (`settle`), the fleet panel in the dashboard, `scripts/fleet.sh`, automatic refunds, and the testnet deployment and transactions listed above.
+The in-window work is listed in [Built during the submission window](#built-during-the-submission-window).
 

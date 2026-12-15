@@ -1,0 +1,18 @@
+{
+  "name": "@waypoint/sdk",
+  "version": "0.1.0",
+  "description": "Waypoint client for merchant servers: invoices, refunds, webhook verification and W deposit addresses. No dependencies.",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "^7.0.2",
+    "vitest": "^4.1.12"
+  }
+}

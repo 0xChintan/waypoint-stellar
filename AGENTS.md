@@ -10,8 +10,9 @@ Notes for coding agents and reviewers working in this repo. The product overview
 | Deploy a fresh factory + merchant vault (writes `backend/.env`) | `npm run deploy` |
 | Fleet tools: status, add a merchant vault, propose/apply an upgrade, pin | `scripts/fleet.sh status\|add-merchant NAME\|propose\|apply\|pin VAULT KEY` |
 | Serve the existing deployment | `npm start` |
+| Example shop + Waypoint together (webhooks go to the shop) | `npm run shop` |
 | Backend with reload / frontend dev server (proxies `/api` to :8787) | `npm run dev -w backend` / `npm run dev -w frontend` |
-| All tests | `npm test` (cargo test + vitest) |
+| All tests | `npm test` (cargo test + backend and SDK vitest) |
 | Types | `npm run typecheck` |
 | Lint the contract | `cargo fmt --check && cargo clippy --all-targets -- -D warnings` |
 | Build the contract wasm | `stellar contract build` (output in `target/wasm32v1-none/release/`) |
@@ -25,6 +26,8 @@ Needs Node 22.13+ (`node:sqlite`), Rust with `wasm32v1-none`, and Stellar CLI 30
 - `backend/src/`: `server.ts` wires `config`, `db` (SQLite schema), `store` (attribution rules), `chain` (RPC simulate/send), `indexer` (getEvents loop), `webhooks`, `refunds` (the one refund path, used by the API and the policy), `resolver` (the automatic refund loop) and `app` (Fastify routes plus the SSE hub). `decode.ts` and `addresses.ts` handle `W…` strkeys and transfer events.
 - `backend/test/fixtures/transfer-events.json`: real testnet `getEvents` results (to `W…`, to a plain `C…`, and a non-native asset). Use them instead of hand-made XDR.
 - `frontend/src/`: `Dashboard.tsx`, `Checkout.tsx` (`/pay/:id`), `wallet.ts` (Stellar Wallets Kit), `api.ts`.
+- `sdk/src/`: the merchant SDK. `client.ts` (API), `webhooks.ts` (Web Crypto HMAC), `address.ts` (strkey for `W…` without the Stellar SDK), `types.ts`. Keep it dependency-free and runtime-agnostic (no `node:` imports).
+- `examples/shop/src/server.ts`: an example merchant on the SDK (node:http, in-memory orders).
 
 ## Things that are easy to get wrong
 
@@ -39,6 +42,8 @@ Needs Node 22.13+ (`node:sqlite`), Rust with `wasm32v1-none`, and Stellar CLI 30
 - JS SDK 17 XDR objects are plain tagged objects (`exe.type === "contractExecutableExternalRef"`); hashes are `BytesValue`, use `.toBytes()`.
 - Every refund, manual or automatic, goes through `refundPayment` in `refunds.ts`, so the payment, invoice and outflow rows stay consistent. An invoice's status counts `received - refunded`.
 - `dueRefunds` in `store.ts` decides what the policy sends back. Test any change to it in `test/resolver.test.ts` with a fake chain and clock; never against testnet.
+- The API's response shapes are mirrored in `sdk/src/types.ts` and `frontend/src/api.ts`. Change all three together; `backend/test/sdk.test.ts` runs the SDK against the real app and catches drift in the fields it checks.
+- Only one Waypoint server per vault: two servers on the same vault share a database and would both send the same automatic refund.
 - Never use a `W…` address as a CCTP `mintRecipient`: the forwarder supports only `G`/`M`/`C` recipients, and funds sent to an unsupported recipient are lost.
 
 ## Rules

@@ -2,13 +2,21 @@
   "name": "waypoint",
   "private": true,
   "description": "One Stellar contract, unlimited deposit addresses (Protocol 30 muxed contract addresses).",
-  "workspaces": ["backend", "frontend"],
-  "engines": { "node": ">=22.13" },
+  "workspaces": [
+    "backend",
+    "frontend",
+    "sdk",
+    "examples/shop"
+  ],
+  "engines": {
+    "node": ">=22.13"
+  },
   "scripts": {
     "demo": "bash scripts/demo.sh",
     "deploy": "bash scripts/deploy.sh",
+    "shop": "bash scripts/shop.sh",
     "start": "npm run build -w frontend && npm start -w backend",
-    "test": "cargo test && npm test -w backend",
-    "typecheck": "npm run typecheck -w backend && npm run typecheck -w frontend"
+    "test": "cargo test && npm test -w backend && npm test -w sdk",
+    "typecheck": "npm run typecheck -w backend && npm run typecheck -w frontend && npm run typecheck -w sdk && npm run typecheck -w examples/shop"
   }
 }

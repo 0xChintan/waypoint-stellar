@@ -32,4 +32,5 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm test -w backend
+      - run: npm test -w sdk
       - run: npm run build -w frontend

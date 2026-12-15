@@ -226,7 +226,7 @@ Configuration: see [Environment variables](#environment-variables).
 
 ## Timeline
 
-Work started on **11 December 2026**, before the Stellar Hacks: Full Orbit submission window opened on 14 December. The rules score only work done during the window: everything up to the git tag `pre-window` was written before it, and the commits after that tag are the in-window work. The git history is unedited, so every commit keeps its real timestamp.
+Work started on **11 December 2026**, before the Stellar Hacks: Full Orbit submission window opened on 14 December. The rules score only work done during the window: everything up to the git tag `pre-window` was written before it, and the commits after that tag are the in-window work. Commit dates and contents are unedited, so every commit keeps its real timestamp.
 
 In-window work so far: the platform factory and fleet upgrades, vault v2 (`settle`), the fleet panel in the dashboard, `scripts/fleet.sh`, automatic refunds, and the testnet deployment and transactions listed above.
 

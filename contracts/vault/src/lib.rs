@@ -19,11 +19,23 @@
 //!   They accept any destination, including `M...` and `W...` addresses.
 //! - The admin (cold key) is not capped, can pause the operator, and can
 //!   still sweep while paused (an emergency exit).
+//!
+//! ## Code and upgrades
+//!
+//! A vault deployed by the Waypoint factory runs whatever Wasm the factory's
+//! `vault` executable reference points at (CAP-85, Protocol 28), so the
+//! platform can upgrade every merchant's vault in one timelocked transaction.
+//! The vault's admin can opt out at any time with `pin` (run a fixed Wasm from
+//! then on) and opt back in with `follow_fleet`.
 
 use soroban_sdk::{
     contract, contracterror, contractevent, contractimpl, contracttype, token, Address, BytesN,
-    ContractExecutable, Env, MuxedAddress,
+    ContractExecutable, ContractExecutableRef, Env, MuxedAddress, String,
 };
+
+/// Version of this vault code. Bumped with every release, so a fleet upgrade
+/// is visible on-chain as a change in `version()`.
+pub const VERSION: u32 = 1;
 
 /// Length of the operator cap window, in seconds.
 pub const DAY_SECONDS: u64 = 86_400;
@@ -131,6 +143,22 @@ pub struct RoleSet {
     pub address: Address,
 }
 
+/// The vault's code was pinned to a fixed Wasm (it no longer follows a fleet).
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Pinned {
+    pub wasm_hash: BytesN<32>,
+}
+
+/// The vault's code now follows an executable reference owned by `owner`.
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FleetJoined {
+    #[topic]
+    pub owner: Address,
+    pub tag: String,
+}
+
 /// Role ids used in `RoleSet` events.
 pub const ROLE_ADMIN: u32 = 0;
 pub const ROLE_OPERATOR: u32 = 1;
@@ -172,6 +200,11 @@ impl Vault {
 
     pub fn paused(env: Env) -> bool {
         is_paused(&env)
+    }
+
+    /// Version of the code this vault is running.
+    pub fn version(_env: Env) -> u32 {
+        VERSION
     }
 
     /// This vault's balance of `token`.
@@ -257,10 +290,25 @@ impl Vault {
         bump(&env);
     }
 
-    pub fn upgrade(env: Env, wasm_hash: BytesN<32>) {
+    /// Run a fixed, already uploaded Wasm from now on. For a fleet vault this
+    /// is the opt-out: later fleet upgrades no longer apply to it.
+    pub fn pin(env: Env, wasm_hash: BytesN<32>) {
         Self::admin(env.clone()).require_auth();
         env.deployer()
-            .update_current_contract(ContractExecutable::Wasm(wasm_hash));
+            .update_current_contract(ContractExecutable::Wasm(wasm_hash.clone()));
+        Pinned { wasm_hash }.publish(&env);
+    }
+
+    /// Run whatever Wasm `owner` stores under the executable reference `tag`
+    /// (CAP-85), so the vault takes part in that fleet's upgrades.
+    pub fn follow_fleet(env: Env, owner: Address, tag: String) {
+        Self::admin(env.clone()).require_auth();
+        env.deployer()
+            .update_current_contract(ContractExecutable::ExternalRef(ContractExecutableRef {
+                owner: owner.clone(),
+                tag: tag.clone(),
+            }));
+        FleetJoined { owner, tag }.publish(&env);
     }
 
     // ------------------------------------------------------------ money out
@@ -337,10 +385,11 @@ impl Vault {
 
 // ---------------------------------------------------------------- helpers
 
+/// Keep the instance, its code and (for fleet vaults) the executable
+/// reference entry alive.
 fn bump(env: &Env) {
-    env.storage()
-        .instance()
-        .extend_ttl(TTL_THRESHOLD, TTL_EXTEND_TO);
+    env.deployer()
+        .extend_ttl(env.current_contract_address(), TTL_THRESHOLD, TTL_EXTEND_TO);
 }
 
 fn get_addr(env: &Env, key: &DataKey) -> Address {

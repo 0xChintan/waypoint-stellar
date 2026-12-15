@@ -1,0 +1,17 @@
+[package]
+name = "waypoint-factory"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Deploys one Waypoint vault per merchant; all vaults share one code reference (CAP-85) with timelocked fleet upgrades."
+
+[lib]
+crate-type = ["lib", "cdylib"]
+doctest = false
+
+[dependencies]
+soroban-sdk = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
+waypoint-vault = { path = "../vault" }

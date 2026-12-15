@@ -82,6 +82,8 @@ export function Dashboard({ config }: { config: AppConfig }) {
   });
 
   const review = payments.filter((p) => p.status !== "credited");
+  // Fully refunded ones stay listed for the record but no longer need anyone.
+  const open = review.filter((p) => Number(p.refunded) < Number(p.amount)).length;
   const paidCount = invoices.filter((i) => i.status === "paid" || i.status === "overpaid").length;
   const volume = payments
     .filter((p) => p.status === "credited")
@@ -118,7 +120,7 @@ export function Dashboard({ config }: { config: AppConfig }) {
             label="Received"
             value={Object.keys(volume).length ? Object.entries(volume).map(([a, v]) => `${money(String(v))} ${a}`).join(" · ") : "-"}
           />
-          <Stat label="Needs review" value={String(review.length)} tone={review.length ? "warn" : undefined} />
+          <Stat label="Needs review" value={String(open)} tone={open ? "warn" : undefined} />
           <Stat label="Customer addresses" value={String(customers.length)} />
         </div>
 
@@ -352,9 +354,22 @@ function InvoicesCard({ config, invoices }: { config: AppConfig; invoices: Invoi
                   <td className="num">
                     {money(i.amount)} <span className="muted">{i.asset}</span>
                   </td>
-                  <td className="num">{money(i.received)}</td>
+                  <td className="num">
+                    {money(i.received)}
+                    {Number(i.refunded) > 0 && <div className="muted small">{money(i.refunded)} refunded</div>}
+                  </td>
                   <td>
                     <Badge status={i.status} />
+                    {i.autoRefund && (
+                      <div
+                        className={`small auto-refund${i.autoRefund.error ? " auto-refund-error" : ""}`}
+                        title={i.autoRefund.error ?? undefined}
+                      >
+                        {i.autoRefund.error
+                          ? `Excess refund failed, retry ${until(i.autoRefund.dueAt)}`
+                          : `${money(i.autoRefund.amount)} excess goes back ${until(i.autoRefund.dueAt)}`}
+                      </div>
+                    )}
                   </td>
                   <td className="muted small">{ago(i.createdAt)}</td>
                   <td>
@@ -372,7 +387,26 @@ function InvoicesCard({ config, invoices }: { config: AppConfig; invoices: Invoi
   );
 }
 
+/** "in 9 min", "in 40 s", or "now". */
+const until = (iso: string) => {
+  const s = Math.round((Date.parse(iso) - Date.now()) / 1000);
+  return s <= 0 ? "now" : s < 90 ? `in ${s} s` : s < 5400 ? `in ${Math.round(s / 60)} min` : `in ${Math.round(s / 3600)} h`;
+};
+
+function AutoRefundNote({ p }: { p: Payment }) {
+  if (!p.autoRefund) return null;
+  const { dueAt, error } = p.autoRefund;
+  return error ? (
+    <div className="small auto-refund auto-refund-error" title={error}>
+      Automatic refund failed: {error.split(":")[0]}. Next try {until(dueAt)}.
+    </div>
+  ) : (
+    <div className="small auto-refund">Goes back to the sender automatically {until(dueAt)}, unless you act first.</div>
+  );
+}
+
 function ReviewCard({ config, items }: { config: AppConfig; items: Payment[] }) {
+  useTick(5_000);
   return (
     <Card title="Needs review" aside={<span className="muted small">Payments with no matching deposit id</span>}>
       {items.length === 0 ? (
@@ -398,6 +432,7 @@ function ReviewCard({ config, items }: { config: AppConfig; items: Payment[] }) 
                     </a>
                     {Number(p.refunded) > 0 && <> · refunded {money(p.refunded)}</>}
                   </div>
+                  {left > 0 && <AutoRefundNote p={p} />}
                 </div>
                 {left > 0 ? (
                   <ActionButton className="btn btn-secondary btn-sm" onClick={() => api.refund(p.eventId)}>

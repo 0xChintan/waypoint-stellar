@@ -4,6 +4,8 @@
 
 Waypoint uses the muxed contract addresses (`W…`) added in Protocol 30 (CAP-84). One vault contract can hand out up to 2^64 deposit addresses, one per invoice or customer. Paying one is an ordinary token transfer to that address. The funds land in the vault, the token's transfer event carries the deposit id, and Waypoint matches the payment to its invoice within a few seconds. Money only leaves the vault under contract rules: sweeps go to a fixed treasury, and the operator's refunds and payouts are capped per day.
 
+**Platform mode.** A payment platform deploys a Waypoint *factory* once, and each merchant creates their own vault from it. Every vault runs the code the factory points to (Protocol 28, CAP-85), so one timelocked transaction upgrades all merchants at once, and any merchant who doesn't want an upgrade can pin their vault before it applies.
+
 ```
 payer ──transfer(to = W[vault, 1042])──▶ vault contract (C…)          merchant
                                           │                              ▲
@@ -30,6 +32,7 @@ The main users are merchants, payroll and invoicing tools, and exchanges or on-r
 
 - **Muxed contract addresses (CAP-84, SEP-23).** `W…` = contract id + 64-bit id. Protocol 30 lets Stellar Asset Contract (SAC) transfers target them.
 - **Transfer events carry the id (CAP-67).** A transfer to `W[vault, n]` emits `topics: ["transfer", from, vault, asset]` with data `{ amount, to_muxed_id: n }`. A contract can't read the id on-chain, so attribution happens off-chain from events. Waypoint is built around that.
+- **Fleet upgrades with an exit (CAP-85, Protocol 28).** Vaults created by the factory don't store their own code hash. Their executable is a reference to the factory's `vault` entry, so `apply_upgrade` changes the code of every merchant's vault in one transaction. The platform can only *propose*: the new hash is public on-chain for a fixed delay before anyone can apply it, and the factory itself can't be upgraded, so that delay can't be skipped. A merchant who disagrees calls `pin` and keeps their current code. We ran this on testnet with three merchant vaults (see [On-chain proof](#on-chain-proof-stellar-testnet)).
 - **Outflows accept `MuxedAddress`.** The vault's `refund` and `payout` take a `MuxedAddress`, so a refund can go back to an exchange's `W…` deposit address and arrive with its id. The contract test `operator_refund_to_w_address_within_cap` and the testnet tx below show this.
 
 ## How to run
@@ -42,8 +45,8 @@ npm run demo
 
 The first run takes a few minutes. It:
 
-1. creates and funds testnet identities (`waypoint-admin`, `-operator`, `-treasury`, `-payer`, `-issuer`) with friendbot;
-2. builds the contract and deploys a fresh vault, issues a demo stablecoin `DUSD`, mints some to the payer and sets daily caps;
+1. creates and funds testnet identities (`waypoint-platform`, `-admin`, `-operator`, `-treasury`, `-payer`, `-issuer`) with friendbot;
+2. builds both contracts, uploads the vault code, deploys the platform factory (fleet timelock: 5 minutes, `UPGRADE_DELAY` to change it) and has the merchant create their vault through it; then issues a demo stablecoin `DUSD`, mints some to the payer and sets daily caps;
 3. writes `backend/.env` (testnet keys only; git-ignored);
 4. builds the dashboard and starts the server on <http://127.0.0.1:8787>;
 5. creates three invoices and a customer, pays two invoices from the CLI to their `W…` addresses, and sends one payment to the bare vault address so you can see it land in **Needs review**.
@@ -53,8 +56,8 @@ Later runs reuse the deployment. Use `FRESH=1 npm run demo` to deploy a new vaul
 Things to try in the dashboard:
 
 - Open an invoice's checkout page (`/pay/INV-…`). It shows the `W…` address, a QR code and a CLI command. Click **Pay with demo payer**, or **Pay with wallet** to use a testnet wallet. The page switches to *Payment received* as soon as the event is indexed.
-- **Needs review**: payments with no deposit id, an unknown id, or the wrong asset. Refund one: the contract checks the operator's daily cap.
-- **Vault**: balances, cap usage, and **Sweep** to the treasury.
+- **Needs review**: payments with no deposit id, an unknown id, or the wrong asset. Refund one: the contract checks the operator's daily cap. If you leave it, it goes back to the sender automatically after 15 minutes (`AUTO_REFUND_AFTER`).
+- **Vault**: balances, cap usage, **Sweep** to the treasury, and the vault's code: its version, whether it follows the fleet, the timelock, and any proposed upgrade with the command to opt out.
 - **Activity**: money out, plus every webhook with its signature check.
 
 Paying a deposit address from the CLI:
@@ -64,10 +67,22 @@ stellar contract invoke --id <DUSD SAC> --source waypoint-payer --network testne
   -- transfer --from waypoint-payer --to <W… address> --amount 250000000   # 25 DUSD
 ```
 
+Platform tools (`scripts/fleet.sh`, uses `backend/.env`):
+
+```bash
+scripts/fleet.sh status                 # fleet code, pending upgrade, version of each vault
+scripts/fleet.sh add-merchant cafe      # another merchant creates their own vault from the factory
+scripts/fleet.sh propose                # upload this repo's vault code and propose it to the fleet
+scripts/fleet.sh pin <VAULT> <ADMIN>    # a merchant opts out before the upgrade applies
+scripts/fleet.sh apply                  # after the timelock: anyone applies it to every vault at once
+```
+
+A fresh `npm run demo` already deploys the latest vault code, so `propose` only has something to propose after you change the vault (bump `VERSION`) and rebuild. The contract tests show a full upgrade with a stand-in next version.
+
 Tests:
 
 ```bash
-npm test             # cargo test (15 contract tests) + vitest (28 backend tests)
+npm test             # cargo test (27 contract tests) + vitest (36 backend tests)
 npm run typecheck
 cargo clippy --all-targets -- -D warnings
 ```
@@ -81,7 +96,9 @@ Step by step without the demo script: `npm install`, `npm run deploy`, then `npm
 | Variable | Meaning |
 |---|---|
 | `NETWORK`, `RPC_URL`, `NETWORK_PASSPHRASE` | Stellar network to use (testnet by default) |
-| `VAULT_ID` | the deployed vault contract |
+| `VAULT_ID` | the merchant's vault contract |
+| `FACTORY_ID` | the platform factory the vault was created from (optional; enables the fleet panel) |
+| `PLATFORM` | the factory admin's public key (proposes fleet upgrades) |
 | `ASSETS` | `CODE:SAC_CONTRACT:DECIMALS`, comma-separated, e.g. `XLM:C…:7,DUSD:C…:7` |
 | `START_LEDGER` | ledger the indexer starts from (the deploy ledger) |
 | `ADMIN`, `OPERATOR`, `TREASURY` | public keys of the vault's roles, shown in the dashboard |
@@ -89,10 +106,29 @@ Step by step without the demo script: `npm install`, `npm run deploy`, then `npm
 | `DEMO_PAYER_SECRET` | testnet key behind *Pay with demo payer*; leave empty to turn it off |
 | `WEBHOOK_SECRET` | HMAC key for webhook signatures |
 | `WEBHOOK_URL` | optional; defaults to the built-in demo inbox |
+| `AUTO_REFUND_AFTER` | seconds an unmatched payment or an overpaid excess waits before it goes back to the sender (default `900`); `off` for manual refunds only |
 | `DASHBOARD_TOKEN` | optional; when set, refunds, sweeps and demo payments need `Authorization: Bearer <token>` |
 | `HOST`, `PORT` | bind address and port (default `127.0.0.1:8787`) |
 
 ## On-chain proof (Stellar testnet)
+
+### During the submission window (from 15 December)
+
+| What | Id |
+|---|---|
+| Platform factory | [`CAGZY7WZMOONVMJVZRTEUAJRBCWVIGOIII6SBLXU4NWQ66EEKCMQYBS7`](https://stellar.expert/explorer/testnet/contract/CAGZY7WZMOONVMJVZRTEUAJRBCWVIGOIII6SBLXU4NWQ66EEKCMQYBS7) |
+| Merchant vault, created through the factory (its executable is `external_ref { owner: factory, tag: "vault" }`) | [`CDSO4ZQJ6OM3W2HR7SPVHW5J6LICOC6UZZUNRZ3ZBHXWOAQS5KLM536L`](https://stellar.expert/explorer/testnet/contract/CDSO4ZQJ6OM3W2HR7SPVHW5J6LICOC6UZZUNRZ3ZBHXWOAQS5KLM536L) |
+| Two more merchant vaults from the same factory | [`CDD2AKFONTXNXH7WCWD3HW6QDRGYINQXPIKWNUULOJZTQZXZ6ZZZKOZK`](https://stellar.expert/explorer/testnet/contract/CDD2AKFONTXNXH7WCWD3HW6QDRGYINQXPIKWNUULOJZTQZXZ6ZZZKOZK), [`CA52B6MF4AWTIMTJXTKNJNWZ664JSBU3RZP76BCTQRK5YFLX4SBN4C2P`](https://stellar.expert/explorer/testnet/contract/CA52B6MF4AWTIMTJXTKNJNWZ664JSBU3RZP76BCTQRK5YFLX4SBN4C2P) |
+| Invoice INV-1000 paid: 42 DUSD to its `W…` address, matched in 2 s | [`d1eecbfe…e34c`](https://stellar.expert/explorer/testnet/tx/d1eecbfe7bbaf35caeff348598b3c2a83ef716376ba142f5fae382431fbee34c) |
+| Payment with no deposit id, held for review | [`cad6b5f0…cbcd`](https://stellar.expert/explorer/testnet/tx/cad6b5f009d8dba1479fa803c657e317ccce5ed4ec3bc7e2a1d585f17b8ccbcd) |
+| Operator refund of it through the fleet vault (counted against the daily cap) | [`47d25744…7641`](https://stellar.expert/explorer/testnet/tx/47d25744f65ef7320affa6236a312c0d873c2fa683ecb3ac15e57fcd9c4b7641) |
+| Platform proposes vault v2 to the fleet (5-minute timelock) | [`7ebe7560…c641`](https://stellar.expert/explorer/testnet/tx/7ebe75602e8f5cb53ab178bda6e44bf12b114e059874b05a63faf055be75c641) |
+| One merchant opts out: pins its vault to v1 | [`442257f0…eaeb`](https://stellar.expert/explorer/testnet/tx/442257f08b61f659c20386da3009c6ff4601900c4cfee097805a76b22889eaeb) |
+| After the timelock, anyone applies it (here the demo payer did): two vaults move to v2 in one transaction, the pinned one stays on v1 | [`81d2e5bf…8aa0`](https://stellar.expert/explorer/testnet/tx/81d2e5bf6fd31cd120eaaf6ac5ab07d25ae9e3339fd482d833b7ed7b4f1e8aa0) |
+| Automatic refund policy, on the upgraded v2 vault: a payment with no deposit id ([`6b713ed8…3ee3`](https://stellar.expert/explorer/testnet/tx/6b713ed8be4de46e8a1aa2459885598975b4b2e719641c8109717f0508e53ee3)) went back to the sender after the grace period with nobody acting | [`4c81d94b…dddb`](https://stellar.expert/explorer/testnet/tx/4c81d94b5a9b05a197f4b39b58f0c0edcfaa7759512ff593f335ad5c12bffddb) |
+| Automatic refund of an overpayment: 15 DUSD paid for a 10 DUSD invoice ([`62f4af65…04e0`](https://stellar.expert/explorer/testnet/tx/62f4af65a5c7902627e8afe0533c7730f6a306e5fa6ab547cfac450c8f2804e0)), the 5 DUSD excess sent back | [`f698c44a…c09b`](https://stellar.expert/explorer/testnet/tx/f698c44a97c03a241e528f5df85236ee077ece77a937ee2cacf540372d43c09b) |
+
+### Before the window (11 December)
 
 | What | Id |
 |---|---|
@@ -107,15 +143,16 @@ Step by step without the demo script: `npm install`, `npm run deploy`, then `npm
 | Operator sweep to treasury | [`423c335e…2798`](https://stellar.expert/explorer/testnet/tx/423c335e77e184d59da8577141f81cb61675acc857d9d7cd35c3aac4db2e2798) |
 | Feasibility check: XLM to a `W…` address, event has `to_muxed_id: 1042` | [`77a0d321…144a`](https://stellar.expert/explorer/testnet/tx/77a0d3212979603b05ee12f2f901cfb70d253ba7c7da1ff0a2e50bd36cd2144a) |
 
-Each `npm run demo` deploys its own vault, so your run prints its own ids and hashes.
+The first table's contracts are the current deployment. Each `npm run demo` deploys its own factory and vault, so your run prints its own ids and hashes.
 
 ## How it is built
 
 ```
-contracts/vault/   Soroban contract (Rust, soroban-sdk 30): custody, roles, caps, pause, events
+contracts/vault/   Soroban contract (Rust, soroban-sdk 30): custody, roles, caps, pause, settle, events
+contracts/factory/ Soroban contract: one vault per merchant, timelocked fleet upgrades (CAP-85)
 backend/           Node + TypeScript: indexer, invoice/customer store (SQLite), REST + SSE API, webhooks
 frontend/          React + Vite: merchant dashboard and hosted checkout page
-scripts/           deploy.sh (testnet), demo.sh (one-command demo)
+scripts/           deploy.sh (testnet), demo.sh (one-command demo), fleet.sh (platform tools)
 ```
 
 ### Vault contract
@@ -128,19 +165,37 @@ scripts/           deploy.sh (testnet), demo.sh (one-command demo)
 | `payout(caller, token, to: MuxedAddress, amount, reference)` | operator (capped) or admin | same rules, emits `Payout` |
 | `set_daily_cap(token, cap)` | admin | the operator's refund + payout limit per token per UTC day |
 | `pause` / `unpause` | admin | blocks the operator; the admin can still move funds |
-| `set_admin` (old and new admin both sign), `set_operator`, `set_treasury`, `upgrade` | admin | |
-| `balance(token)`, `cap_status(token)`, `admin()`, `operator()`, `treasury()`, `paused()` | anyone | views |
+| `set_float(token, float)` / `clear_float(token)` | admin | turns `settle` on or off for a token (v2) |
+| `settle(token)` | **anyone** | moves everything above the float to the treasury: a cron job can do it without any key (v2) |
+| `pin(wasm_hash)` / `follow_fleet(owner, tag)` | admin | run a fixed Wasm (opt out of fleet upgrades) / follow a fleet's code again |
+| `set_admin` (old and new admin both sign), `set_operator`, `set_treasury` | admin | |
+| `balance(token)`, `cap_status(token)`, `float(token)`, `version()`, `admin()`, `operator()`, `treasury()`, `paused()` | anyone | views |
 
 The operator key sits on the server, so the contract limits it: it can only sweep to the treasury, its refunds and payouts share a daily cap per token, and pausing stops it. With no cap set, the operator can't refund or pay out at all. A stolen operator key can move at most the cap per token per UTC day (two caps if used just before and after midnight UTC) until the admin pauses the vault or replaces the operator. Admin outflows are not capped and do not use up the operator's allowance. A property test runs 20 random sequences of 120 operations each and checks that the operator never exceeds its cap.
 
 The roles are written by hand because OpenZeppelin Stellar 0.8 still targets soroban-sdk 28.
+
+### Factory contract (platform mode)
+
+| Function | Who | What |
+|---|---|---|
+| `__constructor(admin, vault_wasm, upgrade_delay)` | platform | stores the vault code under the `vault` executable reference; the delay is fixed for life |
+| `create_vault(admin, operator, treasury, salt)` | the merchant's admin signs | deploys a vault that follows the fleet code; the merchant's key is part of the address, so nobody can take it first |
+| `vault_address(admin, salt)` | anyone | the address `create_vault` will use |
+| `propose_upgrade(wasm_hash)` / `cancel_upgrade()` | platform admin | starts (or restarts) / cancels the timelock |
+| `apply_upgrade()` | **anyone**, after the timelock | points the fleet at the new code: every following vault upgrades at once |
+| `set_admin(new)` | old and new platform admin | |
+| `vault_wasm()`, `pending_upgrade()`, `upgrade_delay()`, `vault_count()`, `admin()` | anyone | views |
+
+The factory has no upgrade function of its own. If it did, the platform could replace it with code that skips the timelock.
 
 ### Backend
 
 - **Indexer.** Calls `getEvents` for the configured SACs with the topic filter `["transfer", *, vault, *]`, pages with a cursor stored in SQLite, and survives restarts. It decodes both data shapes (a bare `i128` for the plain address, `{amount, to_muxed_id}` for `W…`).
 - **Attribution.** Idempotent per event id. Invoice: credited, and the status moves to `partial`, `paid` or `overpaid`. Wrong asset: flagged but kept linked. Customer id: credited to the customer's running total. No id or unknown id: **Needs review**.
 - **API.** REST under `/api/*`, plus a server-sent events stream (`/api/stream`) that the dashboard and checkout use for live updates.
-- **Webhooks.** `invoice.created`, `invoice.paid`, `invoice.partial`, `invoice.overpaid`, `customer.credited`, `payment.unattributed`, `payment.wrong_asset`. Up to 5 attempts with backoff. Signed as `Waypoint-Signature: t=<unix>,v1=<hex>`, where `v1 = HMAC-SHA256(WEBHOOK_SECRET, "<t>.<raw body>")`. Verify it like this:
+- **Automatic refunds.** Nothing sent to the vault stays stuck. A payment with no usable deposit id, a payment in the wrong asset, and the excess of an overpaid invoice go back to the sender once they are `AUTO_REFUND_AFTER` seconds old (15 minutes by default). Until then the merchant can resolve them by hand, and the dashboard shows the countdown. The refunds use the operator key through the vault's `refund` function, so the on-chain daily cap still applies. If the cap is used up, the payment stays in review and is tried again on the next UTC day. Other failures are retried after 10 minutes, and the error is shown on the payment.
+- **Webhooks.** `invoice.created`, `invoice.paid`, `invoice.partial`, `invoice.overpaid`, `customer.credited`, `payment.unattributed`, `payment.wrong_asset`, `payment.refunded`, `payment.auto_refunded` (with a `why`), `vault.swept`. Up to 5 attempts with backoff. Signed as `Waypoint-Signature: t=<unix>,v1=<hex>`, where `v1 = HMAC-SHA256(WEBHOOK_SECRET, "<t>.<raw body>")`. Verify it like this:
 
 ```js
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -156,18 +211,22 @@ Configuration: see [Environment variables](#environment-variables).
 - **Not audited. Testnet only.** `deploy.sh` stores testnet secret keys in `backend/.env`.
 - The server binds to `127.0.0.1` by default. Before exposing it, set `DASHBOARD_TOKEN`: refunds, sweeps and demo payments then require `Authorization: Bearer <token>`. The dashboard prompts for the token.
 - The operator key can only do what the contract allows: sweep to the treasury, plus capped refunds and payouts. Keep the admin key off the server.
-- Refunds go to the address that sent the payment. The API rejects a refund larger than what is left of the payment.
+- **Fleet trust model.** A vault that follows the fleet runs whatever code the platform applies, which is why upgrades are timelocked and visible, and why `pin` exists. A merchant who doesn't want to trust the platform with code changes can pin from day one. Use a delay of days on mainnet; the demo's 5 minutes is only so it can be watched.
+- Refunds go to the address that sent the payment, whether a person or the policy sends them. The API rejects a refund larger than what is left of the payment. Automatic refunds can never exceed the daily cap that the vault enforces on-chain.
 - Don't use a `W…` address as the recipient for Circle CCTP: its forwarder supports only `G`, `M` and `C` recipients.
 
 ## Limits and what's not done yet
 
 - **Mocked for the demo.** `DUSD` is a test token that the deploy script issues itself, standing in for a real stablecoin such as USDC. *Pay with demo payer* signs on the server with a funded testnet key so the flow can be tried without a wallet. Everything else (the contract, transfers, events, refunds, sweeps) is real testnet activity.
 - **Wallet support for `W…` is new.** *Pay with wallet* builds the SAC `transfer` call itself, so the wallet only has to sign. The wallet picker opens, but a full signed payment with a real browser wallet has not been tested yet. The demo payer and CLI paths are tested end to end.
-- **One server, one SQLite file.** No horizontal scaling and no multi-merchant accounts. The dashboard token is a single shared secret.
+- **One server per merchant.** The factory supports any number of merchant vaults, but this backend and dashboard serve one vault; there is no multi-merchant platform dashboard yet. One SQLite file, no horizontal scaling. The dashboard token is a single shared secret.
+- **Refunds go to the sending address.** If a customer pays from an exchange's shared hot wallet, a refund (manual or automatic) goes to that wallet with no memo, and the exchange may not credit it back to the customer. Set `AUTO_REFUND_AFTER=off` if many customers pay from exchanges.
 - **Cap days are UTC days** (ledger timestamp / 86400), not a rolling 24 hours.
 - **Not built yet:** cross-chain USDC (CCTP) into the vault, yield on idle balances (Blend), Merkle-proof reconciliation exports, and mainnet configuration.
 
 ## Timeline
 
 Work started on **11 December 2026**, before the Stellar Hacks: Full Orbit submission window opened on 14 December. The rules score only work done during the window: everything up to the git tag `pre-window` was written before it, and the commits after that tag are the in-window work. The git history is unedited, so every commit keeps its real timestamp.
+
+In-window work so far: the platform factory and fleet upgrades, vault v2 (`settle`), the fleet panel in the dashboard, `scripts/fleet.sh`, automatic refunds, and the testnet deployment and transactions listed above.
 

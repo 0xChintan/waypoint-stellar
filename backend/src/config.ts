@@ -22,6 +22,8 @@ export interface Config {
   demoPayerSecret?: string;
   webhookUrl?: string;
   webhookSecret: string;
+  /** Seconds before unmatched payments and overpaid excess are refunded automatically; null = off. */
+  autoRefundAfter: number | null;
   port: number;
   dbPath: string;
   pollMs: number;
@@ -51,6 +53,15 @@ export function parseAssets(spec: string): Asset[] {
     });
 }
 
+/** AUTO_REFUND_AFTER: seconds (default 900), or "off". */
+export function parseAutoRefund(value: string | undefined): number | null {
+  if (value === undefined || value === "") return 900;
+  if (/^(off|false|no|0)$/i.test(value)) return null;
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0) throw new Error(`Bad AUTO_REFUND_AFTER: ${value} (seconds, or "off")`);
+  return n;
+}
+
 export function loadConfig(): Config {
   const envFile = path.join(backendRoot, ".env");
   if (existsSync(envFile)) process.loadEnvFile(envFile);
@@ -75,6 +86,7 @@ export function loadConfig(): Config {
     // Default: deliver to the built-in demo inbox so the signed webhook is visible in the dashboard.
     webhookUrl: process.env.WEBHOOK_URL || `http://127.0.0.1:${port}/api/demo/webhook-inbox`,
     webhookSecret: required("WEBHOOK_SECRET"),
+    autoRefundAfter: parseAutoRefund(process.env.AUTO_REFUND_AFTER),
     port,
     // One database per vault, so redeploying starts clean.
     dbPath: process.env.DB_PATH ?? path.join(dataDir, `${vaultId}.db`),

@@ -8,6 +8,8 @@ import { type Chain, ChainError, explainError, keypair, scAddress, scI128, scU64
 import type { Asset, Config } from "./config.js";
 import type { DB } from "./db.js";
 import type { Indexer } from "./indexer.js";
+import { refundPayment } from "./refunds.js";
+import type { Resolver } from "./resolver.js";
 import {
   addRefunded,
   type ApplyResult,
@@ -34,6 +36,7 @@ export interface AppDeps {
   webhooks: WebhookSender;
   chain?: Chain;
   indexer?: Indexer;
+  resolver?: Resolver;
 }
 
 class HttpError extends Error {
@@ -62,7 +65,7 @@ class Hub {
 }
 
 export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
-  const { cfg, db, webhooks, chain, indexer } = deps;
+  const { cfg, db, webhooks, chain, indexer, resolver } = deps;
   const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? "warn" } });
   const hub = new Hub();
   const inbox: Array<{ receivedAt: string; type: string; valid: boolean; subject: string }> = [];
@@ -81,12 +84,28 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     asset: inv.asset,
     amount: fmt(inv.amount, inv.asset),
     received: fmt(inv.received, inv.asset),
+    refunded: fmt(inv.refunded ?? "0", inv.asset),
     status: inv.status,
     description: inv.description,
     createdAt: inv.created_at,
     paidAt: inv.paid_at,
     checkoutPath: `/pay/${inv.id}`,
+    autoRefund: excessRefundOf(inv),
   });
+
+  /** For an overpaid invoice: how much the policy will send back, and when. */
+  const excessRefundOf = (inv: InvoiceRow) => {
+    if (!resolver || inv.status !== "overpaid") return null;
+    const excess = BigInt(inv.received) - BigInt(inv.refunded ?? "0") - BigInt(inv.amount);
+    // The policy refunds from the latest payment that still has money left, once its grace is over.
+    const latest = (
+      db
+        .prepare("SELECT * FROM payments WHERE invoice_id = ? AND status = 'credited' ORDER BY ledger DESC, event_id DESC")
+        .all(inv.id) as unknown as PaymentRow[]
+    ).find((p) => BigInt(p.refunded) < BigInt(p.amount));
+    if (excess <= 0n || !latest) return null;
+    return { amount: fmt(excess, inv.asset), ...dueOf(latest) };
+  };
 
   const paymentDto = (p: PaymentRow) => ({
     eventId: p.event_id,
@@ -103,7 +122,19 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     customerId: p.customer_id,
     status: p.status,
     reason: p.reason,
+    autoRefund: autoRefundOf(p),
   });
+
+  /** When the automatic policy will refund this payment, or why it couldn't. */
+  const autoRefundOf = (p: PaymentRow) => {
+    if (!resolver || p.status === "credited" || BigInt(p.refunded) >= BigInt(p.amount)) return null;
+    return dueOf(p);
+  };
+  const dueOf = (p: PaymentRow) => {
+    const graceMs = (resolver?.graceSeconds ?? 0) * 1000;
+    const dueAt = new Date(Math.max(Date.parse(p.closed_at) + graceMs, p.auto_retry_at ? Date.parse(p.auto_retry_at) : 0));
+    return { dueAt: dueAt.toISOString(), error: p.auto_error };
+  };
 
   const customerDto = (c: CustomerRow, totals?: Record<string, bigint>) => ({
     id: c.id,
@@ -368,30 +399,29 @@ export async function buildApp(deps: AppDeps): Promise<FastifyInstance> {
     if (amount <= 0n || amount > remaining) {
       throw new HttpError(400, `Refund must be between 0 and ${fromUnits(remaining, asset.decimals)} ${asset.code}`);
     }
-    const reference = BigInt(p.mux_id && /^\d+$/.test(p.mux_id) ? p.mux_id : "0");
-    const op = operatorKey();
-    const hash = await c.invoke(
-      cfg.vaultId,
-      "refund",
-      [scAddress(op.publicKey()), scAddress(asset.contractId), scAddress(p.from_address), scI128(amount), scU64(reference)],
-      op,
-    );
-    addRefunded(db, p.event_id, amount);
-    const out = recordOutflow(db, {
-      kind: "refund",
-      asset: asset.code,
-      amount: amount.toString(),
-      to_address: p.from_address,
-      reference: p.invoice_id ?? p.mux_id ?? p.event_id,
-      tx_hash: hash,
-    });
+    if (!cfg.operatorSecret) throw new HttpError(503, "OPERATOR_SECRET is not set, so the operator cannot sign");
+    const r = await refundPayment({ cfg, db, chain: c }, p, amount);
     vaultCache = undefined;
-    const updated = paymentDto(getPayment(db, p.event_id)!);
-    hub.broadcast("payment", updated);
-    hub.broadcast("outflow", outflowDto(out));
-    webhooks.send("payment.refunded", { payment: updated, outflow: outflowDto(out) });
-    return { payment: updated, outflow: outflowDto(out) };
+    return announceRefund(r, "payment.refunded");
   });
+
+  /** Push a refund to dashboards and webhooks; returns the API shape. */
+  function announceRefund(r: { payment: PaymentRow; invoice?: InvoiceRow; outflow: OutflowRow }, type: string, why?: string) {
+    const payment = paymentDto(r.payment);
+    const outflow = outflowDto(r.outflow);
+    const invoice = r.invoice && invoiceDto(r.invoice);
+    hub.broadcast("payment", payment);
+    hub.broadcast("outflow", outflow);
+    if (invoice) hub.broadcast("invoice", invoice);
+    webhooks.send(type, { payment, outflow, invoice, why });
+    return { payment, outflow, invoice };
+  }
+
+  resolver?.on("refund", (r: { payment: PaymentRow; invoice?: InvoiceRow; outflow: OutflowRow; why: string }) => {
+    vaultCache = undefined;
+    announceRefund(r, "payment.auto_refunded", r.why);
+  });
+  resolver?.on("failed", ({ payment }: { payment: PaymentRow }) => hub.broadcast("payment", paymentDto(payment)));
 
   // ---------------------------------------------------------------- demo helpers
 

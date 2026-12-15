@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS invoices (
   asset       TEXT NOT NULL,
   amount      TEXT NOT NULL,             -- token units (integer string)
   received    TEXT NOT NULL DEFAULT '0', -- token units credited so far
+  refunded    TEXT NOT NULL DEFAULT '0', -- token units of credited payments sent back (e.g. overpaid excess)
   status      TEXT NOT NULL,             -- pending | partial | paid | overpaid
   description TEXT NOT NULL DEFAULT '',
   created_at  TEXT NOT NULL,
@@ -41,7 +42,9 @@ CREATE TABLE IF NOT EXISTS payments (
   customer_id  TEXT,
   status       TEXT NOT NULL,            -- credited | unattributed | wrong_asset
   reason       TEXT,
-  refunded     TEXT NOT NULL DEFAULT '0'
+  refunded     TEXT NOT NULL DEFAULT '0',
+  auto_error   TEXT,                     -- last automatic refund failure
+  auto_retry_at TEXT                     -- when to try the automatic refund again
 );
 CREATE INDEX IF NOT EXISTS payments_invoice ON payments (invoice_id);
 CREATE INDEX IF NOT EXISTS payments_customer ON payments (customer_id);
@@ -69,10 +72,21 @@ CREATE TABLE IF NOT EXISTS webhook_deliveries (
 );
 `;
 
+/** Columns added after the first release: added in place to databases created before them. */
+const ADDED_COLUMNS: Array<[table: string, column: string, definition: string]> = [
+  ["invoices", "refunded", "TEXT NOT NULL DEFAULT '0'"],
+  ["payments", "auto_error", "TEXT"],
+  ["payments", "auto_retry_at", "TEXT"],
+];
+
 export function openDb(path: string): DB {
   const db = new DatabaseSync(path);
   if (path !== ":memory:") db.exec("PRAGMA journal_mode = WAL;");
   db.exec(SCHEMA);
+  for (const [table, column, definition] of ADDED_COLUMNS) {
+    const columns = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+    if (!columns.some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
   return db;
 }
 

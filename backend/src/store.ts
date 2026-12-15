@@ -10,6 +10,8 @@ export interface InvoiceRow {
   asset: string;
   amount: string;
   received: string;
+  /** Credited payments sent back (overpaid excess, refunds); status uses received - refunded. */
+  refunded: string;
   status: InvoiceStatus;
   description: string;
   created_at: string;
@@ -37,6 +39,8 @@ export interface PaymentRow {
   status: PaymentStatus;
   reason: string | null;
   refunded: string;
+  auto_error: string | null;
+  auto_retry_at: string | null;
 }
 
 export interface OutflowRow {
@@ -127,12 +131,82 @@ export function getPayment(db: DB, eventId: string): PaymentRow | undefined {
   return db.prepare("SELECT * FROM payments WHERE event_id = ?").get(eventId) as PaymentRow | undefined;
 }
 
-export function addRefunded(db: DB, eventId: string, amount: bigint): void {
-  transaction(db, () => {
+/**
+ * Record a refund of `amount` from a payment. A refund of a credited invoice
+ * payment also lowers what the invoice counts as received, so an overpaid
+ * invoice whose excess went back becomes `paid` again.
+ */
+export function addRefunded(db: DB, eventId: string, amount: bigint): { payment: PaymentRow; invoice?: InvoiceRow } {
+  return transaction(db, () => {
     const p = getPayment(db, eventId);
     if (!p) throw new Error(`Unknown payment ${eventId}`);
-    db.prepare("UPDATE payments SET refunded = ? WHERE event_id = ?").run((BigInt(p.refunded) + amount).toString(), eventId);
+    db.prepare("UPDATE payments SET refunded = ?, auto_error = NULL, auto_retry_at = NULL WHERE event_id = ?").run(
+      (BigInt(p.refunded) + amount).toString(),
+      eventId,
+    );
+    let invoice: InvoiceRow | undefined;
+    if (p.status === "credited" && p.invoice_id) {
+      const inv = getInvoice(db, p.invoice_id)!;
+      const refunded = BigInt(inv.refunded) + amount;
+      db.prepare("UPDATE invoices SET refunded = ?, status = ? WHERE id = ?").run(
+        refunded.toString(),
+        statusFor(BigInt(inv.received) - refunded, BigInt(inv.amount)),
+        inv.id,
+      );
+      invoice = getInvoice(db, inv.id);
+    }
+    return { payment: getPayment(db, eventId)!, invoice };
   });
+}
+
+/** Remember why an automatic refund failed and when to try again. */
+export function setAutoError(db: DB, eventId: string, error: string, retryAt: string): PaymentRow {
+  db.prepare("UPDATE payments SET auto_error = ?, auto_retry_at = ? WHERE event_id = ?").run(error.slice(0, 300), retryAt, eventId);
+  return getPayment(db, eventId)!;
+}
+
+export interface DueRefund {
+  payment: PaymentRow;
+  amount: bigint;
+  why: string;
+}
+
+/**
+ * Refunds the automatic policy should send now (`nowMs`), once a payment is
+ * `graceMs` old:
+ * - payments nobody can match (no id, unknown id) or in the wrong asset: what is left of them;
+ * - overpaid invoices: the excess, from the latest payment that still has room.
+ * Payments whose last attempt failed wait until their `auto_retry_at`.
+ */
+export function dueRefunds(db: DB, nowMs: number, graceMs: number): DueRefund[] {
+  const ready = (p: PaymentRow) =>
+    Date.parse(p.closed_at) + graceMs <= nowMs && (!p.auto_retry_at || Date.parse(p.auto_retry_at) <= nowMs);
+  const left = (p: PaymentRow) => BigInt(p.amount) - BigInt(p.refunded);
+  const due: DueRefund[] = [];
+
+  const unmatched = db
+    .prepare("SELECT * FROM payments WHERE status IN ('unattributed', 'wrong_asset') ORDER BY ledger, event_id")
+    .all() as unknown as PaymentRow[];
+  for (const p of unmatched) {
+    if (left(p) > 0n && ready(p)) due.push({ payment: p, amount: left(p), why: p.reason ?? "Could not be matched" });
+  }
+
+  const overpaid = db.prepare("SELECT * FROM invoices WHERE status = 'overpaid'").all() as unknown as InvoiceRow[];
+  for (const inv of overpaid) {
+    let excess = BigInt(inv.received) - BigInt(inv.refunded) - BigInt(inv.amount);
+    const payments = db
+      .prepare("SELECT * FROM payments WHERE invoice_id = ? AND status = 'credited' ORDER BY ledger DESC, event_id DESC")
+      .all(inv.id) as unknown as PaymentRow[];
+    for (const p of payments) {
+      if (excess <= 0n) break;
+      if (left(p) <= 0n) continue;
+      if (!ready(p)) break; // wait for the latest payment's grace period
+      const amount = left(p) < excess ? left(p) : excess;
+      due.push({ payment: p, amount, why: `${inv.id} was overpaid: sending back the excess` });
+      excess -= amount;
+    }
+  }
+  return due;
 }
 
 export interface ApplyResult {
@@ -174,7 +248,7 @@ export function applyTransfer(db: DB, t: Transfer, assetCodeBySac: ReadonlyMap<s
           reason = `Invoice ${invoice.id} expects ${invoice.asset}, received ${asset}`;
         } else {
           const received = BigInt(invoice.received) + t.amount;
-          const next = statusFor(received, BigInt(invoice.amount));
+          const next = statusFor(received - BigInt(invoice.refunded), BigInt(invoice.amount));
           const paidAt = invoice.paid_at ?? (next === "paid" || next === "overpaid" ? t.closedAt : null);
           db.prepare("UPDATE invoices SET received = ?, status = ?, paid_at = ? WHERE id = ?").run(
             received.toString(),

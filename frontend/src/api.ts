@@ -27,7 +27,11 @@ export interface Invoice {
   asset: string;
   amount: string;
   received: string;
+  /** Sent back from this invoice's payments, e.g. the excess of an overpayment. */
+  refunded: string;
   status: InvoiceStatus;
+  /** Overpaid: the excess the automatic refund policy will send back, and when. */
+  autoRefund?: { amount: string; dueAt: string; error: string | null } | null;
   description: string;
   createdAt: string;
   paidAt: string | null;
@@ -50,6 +54,8 @@ export interface Payment {
   customerId: string | null;
   status: "credited" | "unattributed" | "wrong_asset";
   reason: string | null;
+  /** When the automatic refund policy will send it back, and its last error. Null when off or done. */
+  autoRefund: { dueAt: string; error: string | null } | null;
 }
 
 export interface Customer {

@@ -9,6 +9,7 @@ import type { Config } from "../src/config.js";
 import { openDb, type DB } from "../src/db.js";
 import type { Transfer } from "../src/decode.js";
 import type { Indexer } from "../src/indexer.js";
+import { Resolver } from "../src/resolver.js";
 import { applyTransfer } from "../src/store.js";
 import { signatureHeader, type WebhookSender } from "../src/webhooks.js";
 
@@ -31,6 +32,7 @@ const cfg: Config = {
   roles: { admin: PAYER, operator: operator.publicKey(), treasury: PAYER },
   operatorSecret: operator.secret(),
   webhookSecret: "test-secret",
+  autoRefundAfter: null,
   port: 0,
   dbPath: ":memory:",
   pollMs: 1000,
@@ -212,5 +214,29 @@ describe("webhook inbox", () => {
       ["INV-1001", false],
       ["INV-1000", true],
     ]);
+  });
+});
+
+describe("automatic refunds in the API", () => {
+  it("shows when each refund is due, then reports it as auto-refunded", async () => {
+    const graceSeconds = 900;
+    const closedAt = Date.parse("2026-12-11T12:00:00Z");
+    const resolver = new Resolver({ cfg, db, chain: chain as unknown as Chain }, { graceSeconds, now: () => closedAt + graceSeconds * 1000 });
+    const webhooks = { send: (type: string, data: unknown) => sent.push({ type, data }) } as unknown as WebhookSender;
+    await app.close();
+    app = await buildApp({ cfg, db, webhooks, chain: chain as unknown as Chain, indexer: indexer as unknown as Indexer, resolver });
+
+    const inv = (await post("/api/invoices", { amount: "10", asset: "DUSD" })).json();
+    landPayment({ muxId: BigInt(inv.muxId), amount: 150_000_000n }); // 15 for a 10 invoice
+    landPayment({ amount: 40_000_000n }); // no deposit id
+    const dueAt = new Date(closedAt + graceSeconds * 1000).toISOString();
+
+    expect((await get(`/api/invoices/${inv.id}`)).json()).toMatchObject({ status: "overpaid", autoRefund: { amount: "5", dueAt, error: null } });
+    expect((await get("/api/payments?status=review")).json()[0].autoRefund).toEqual({ dueAt, error: null });
+
+    expect(await resolver.tick()).toBe(2);
+    expect((await get(`/api/invoices/${inv.id}`)).json()).toMatchObject({ status: "paid", refunded: "5", autoRefund: null });
+    expect((await get("/api/payments?status=review")).json()[0]).toMatchObject({ refunded: "4", autoRefund: null });
+    expect(sent.filter((s) => s.type === "payment.auto_refunded")).toHaveLength(2);
   });
 });

@@ -191,5 +191,8 @@ tr:last-child td { border-bottom: none; }
 
 .vault-code { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
 .vault-code > div { display: grid; gap: 2px; align-content: start; }
-.upgrade-notice { grid-column: 1 / -1; background: var(--warn-soft, #fef3c7); color: var(--warn, #92400e); line-height: 1.5; }
+.vault-code > .upgrade-notice { display: block; grid-column: 1 / -1; background: var(--warn-soft, #fef3c7); color: var(--warn, #92400e); line-height: 1.5; }
 .upgrade-notice pre { margin: 8px 0 0; padding: 8px; background: rgba(255,255,255,.6); border-radius: 6px; font-size: 12px; white-space: pre-wrap; word-break: break-all; }
+
+.auto-refund { color: var(--info); margin-top: 2px; }
+.auto-refund-error { color: var(--warn); }

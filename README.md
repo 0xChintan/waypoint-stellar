@@ -26,6 +26,7 @@ Work on Waypoint started on 11 December, three days before the window opened (se
 | **Automatic refunds**: unmatched payments and overpaid excess go back to the sender after a grace period, within the vault's daily cap | `backend/src/resolver.ts`, `refunds.ts` |
 | **Merchant SDK**: a dependency-free TypeScript client for merchant servers (invoices, refunds, webhook verification, offline `W…` addresses) | [`sdk/`](sdk) |
 | **Example shop**: a coffee shop that sells through Waypoint with the SDK, in one file; `npm run shop` | [`examples/shop/`](examples/shop) |
+| **Property tests** for both contracts: a reference model runs beside the real contract through random sequences of every operation, and `scripts/mutation-check.sh` plants 11 bugs to show the tests catch each one | `contracts/*/tests/properties.rs` |
 | **Dashboard**: code version and fleet status, upgrade countdown, refund countdowns | `frontend/src/Dashboard.tsx` |
 | **Fresh testnet deployment** through the factory, with the fleet upgrade, automatic refunds and shop orders run on it | [On-chain proof](#on-chain-proof-stellar-testnet) |
 
@@ -101,7 +102,8 @@ A fresh `npm run demo` already deploys the latest vault code, so `propose` only 
 Tests:
 
 ```bash
-npm test             # cargo test (27 contract tests) + vitest (41 backend, 17 SDK tests)
+npm test             # cargo test (31 contract tests, 4 of them property tests) + vitest (41 backend, 17 SDK tests)
+scripts/mutation-check.sh   # plants 11 bugs in the contracts; the property tests must catch every one
 npm run typecheck
 cargo clippy --all-targets -- -D warnings
 ```
@@ -193,7 +195,7 @@ scripts/           deploy.sh (testnet), demo.sh (one-command demo), fleet.sh (pl
 | `set_admin` (old and new admin both sign), `set_operator`, `set_treasury` | admin | |
 | `balance(token)`, `cap_status(token)`, `float(token)`, `version()`, `admin()`, `operator()`, `treasury()`, `paused()` | anyone | views |
 
-The operator key sits on the server, so the contract limits it: it can only sweep to the treasury, its refunds and payouts share a daily cap per token, and pausing stops it. With no cap set, the operator can't refund or pay out at all. A stolen operator key can move at most the cap per token per UTC day (two caps if used just before and after midnight UTC) until the admin pauses the vault or replaces the operator. Admin outflows are not capped and do not use up the operator's allowance. A property test runs 20 random sequences of 120 operations each and checks that the operator never exceeds its cap.
+The operator key sits on the server, so the contract limits it: it can only sweep to the treasury, its refunds and payouts share a daily cap per token, and pausing stops it. With no cap set, the operator can't refund or pay out at all. A stolen operator key can move at most the cap per token per UTC day (two caps if used just before and after midnight UTC) until the admin pauses the vault or replaces the operator. Admin outflows are not capped and do not use up the operator's allowance. Two kinds of randomized test check this. A simple one (written before the window) runs 20 fixed random sequences of operator refunds and payouts against the cap. The property tests (written in the window, with `proptest`) go further: a reference model of the vault's rules runs beside the contract through random sequences of deposits, refunds, payouts, sweeps, settles, cap and float changes, pauses and day changes. Amounts are picked to land on the exact cap and balance boundaries. After every step, every balance and counter must match the model, no token may be created or lost, and the operator's outflow on each day must stay within the cap. `scripts/mutation-check.sh` plants bugs such as an off-by-one in the cap or an ignored pause, and confirms the tests catch each one.
 
 The roles are written by hand because OpenZeppelin Stellar 0.8 still targets soroban-sdk 28.
 
@@ -233,7 +235,7 @@ Configuration: see [Environment variables](#environment-variables).
 - **Not audited. Testnet only.** `deploy.sh` stores testnet secret keys in `backend/.env`.
 - The server binds to `127.0.0.1` by default. Before exposing it, set `DASHBOARD_TOKEN`: refunds, sweeps and demo payments then require `Authorization: Bearer <token>`. The dashboard prompts for the token.
 - The operator key can only do what the contract allows: sweep to the treasury, plus capped refunds and payouts. Keep the admin key off the server.
-- **Fleet trust model.** A vault that follows the fleet runs whatever code the platform applies, which is why upgrades are timelocked and visible, and why `pin` exists. A merchant who doesn't want to trust the platform with code changes can pin from day one. Use a delay of days on mainnet; the demo's 5 minutes is only so it can be watched.
+- **Fleet trust model.** A vault that follows the fleet runs whatever code the platform applies, which is why upgrades are timelocked and visible, and why `pin` exists. A merchant who doesn't want to trust the platform with code changes can pin from day one. Use a delay of days on mainnet; the demo's 5 minutes is only so it can be watched. A property test checks this across random sequences of proposals, cancellations, applies, time jumps, pins and rejoins: the fleet's code never changes before a proposal is a full timelock old, and a pinned vault's code never changes unless its own admin acts. A new vault release must also keep the vault's storage layout (the `DataKey` entries), or vaults upgraded to it lose their roles.
 - Refunds go to the address that sent the payment, whether a person or the policy sends them. The API rejects a refund larger than what is left of the payment. Automatic refunds can never exceed the daily cap that the vault enforces on-chain.
 - Don't use a `W…` address as the recipient for Circle CCTP: its forwarder supports only `G`, `M` and `C` recipients.
 

@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 513395bf224baead54cf9cf9e6492e61ab554b86701fcee85cb82cadf66614f0 # shrinks to ops = [SetCap(170141183460469231731687303715884105727), SetFloat(0), Unpause, Refund { who: Operator, amount: 170141183460469231731687303715884105727, to: 0 }]
+cc 07785892d926fe28646c21d430b1825ef724f49e73338cc72e02e399afa4b139 # shrinks to ops = [SetCap(2920483732), Payout { who: Operator, amount: 1, to: 0 }, Wait(57600)]
+cc d7963b0cac1d2140e156f197c5857459fc2074fcdbed83827d00f951b883f0ff # shrinks to ops = [Payout { who: Operator, amount: CapLeft(1), to: 0 }]

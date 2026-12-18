@@ -15,3 +15,4 @@ soroban-sdk = { workspace = true }
 [dev-dependencies]
 soroban-sdk = { workspace = true, features = ["testutils"] }
 waypoint-vault = { path = "../vault" }
+proptest = { version = "1.11", default-features = false, features = ["std"] }
